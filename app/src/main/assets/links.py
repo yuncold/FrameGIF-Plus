@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Single-use Android worker. Private working directory, JSON over pipes, no shell or URL in argv."""
 import contextlib
+import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -25,8 +28,16 @@ def numeric_ip(address):
     return getattr(ip, 'ipv4_mapped', None) or ip
 
 
-def permitted(ip):
-    return not ip.is_multicast and (ip.is_global or ip in ipaddress.ip_network('198.18.0.0/15'))
+# Clash/Mihomo can resolve public hostnames to these fake IPs through a system VPN/TUN,
+# even with the app's HTTP proxy off. Allow them only at connect time, never as literal
+# media URLs. An explicit proxy still restricts every connection to its own endpoints.
+FAKE_IP_RANGE = ipaddress.ip_network('198.18.0.0/15')
+
+
+def permitted(ip, *, resolved=False):
+    if ip in FAKE_IP_RANGE:
+        return resolved
+    return not ip.is_multicast and ip.is_global
 
 
 def proxy_addresses(proxy):
@@ -58,7 +69,7 @@ def public_only(proxy=''):
         if endpoints:
             if (ip, args[1][1]) not in endpoints:
                 raise PermissionError('proxy required')
-        elif not permitted(ip):
+        elif not permitted(ip, resolved=True):
             raise PermissionError('public links only')
     sys.addaudithook(guard)
 
@@ -203,14 +214,67 @@ def report(pos, total=0, channel=0, tracks=1):
         send(event='progress', pos=pos, total=total, channel=channel, tracks=tracks)
 
 
+def resume_point(part, marker):
+    try:
+        offset = part.stat().st_size
+        total, tag, target = json.loads(marker.read_text(encoding='utf-8'))
+        if 0 < offset < total and re.fullmatch(r'"[!#-~]*"', tag):
+            return offset, total, tag, target
+    except (OSError, ValueError, TypeError):
+        pass
+    return 0, 0, '', ''
+
+
 def transfer_direct(url, meta, proxy=''):
-    with open_url(url, proxy=proxy) as response, open('video', 'wb') as out:
-        total = int(response.headers.get('Content-Length') or meta['size'] or 0)
-        while chunk := response.read(131072):
-            out.write(chunk)
-            report(out.tell(), total)
-        if not out.tell() or (total and total != out.tell()):
-            raise Failure('interrupted')
+    part, marker, video = Path('video.part'), Path('resume.json'), Path('video')
+    if video.is_file():
+        return
+    offset, size, validator, target = resume_point(part, marker)
+    while True:
+        headers = {'Accept-Encoding': 'identity'}
+        if offset:
+            headers.update({'Range': f'bytes={offset}-', 'If-Range': validator})
+        try:
+            response = open_url(url, proxy=proxy, **headers)
+        except urllib.error.HTTPError as error:
+            if offset and error.code in (412, 416):
+                error.close()
+                offset = 0
+                continue
+            raise
+        with response:
+            tag = response.headers.get('ETag') or ''
+            resource = hashlib.sha256(response.url.encode()).hexdigest()
+            length = int(response.headers.get('Content-Length') or 0)
+            if response.headers.get('Content-Encoding', 'identity').lower() != 'identity':
+                raise Failure('interrupted')
+            if offset and response.status == 206:
+                expected = f'bytes {offset}-{size - 1}/{size}'
+                if (tag != validator or resource != target or response.headers.get('Content-Range') != expected
+                        or (length and length != size - offset)):
+                    offset = 0
+                    continue
+                total = size
+            elif response.status == 200:
+                offset = 0
+                total = length or meta['size'] or 0
+            else:
+                raise Failure('interrupted')
+            if not offset:
+                marker.unlink(missing_ok=True)
+            with part.open('ab' if offset else 'wb') as out:
+                if not offset and total and re.fullmatch(r'"[!#-~]*"', tag):
+                    marker.write_text(json.dumps([total, tag, resource]), encoding='utf-8')
+                report(offset, total)
+                read = getattr(response, 'read1', response.read)
+                while chunk := read(131072):
+                    out.write(chunk)
+                    report(out.tell(), total)
+                if not out.tell() or (total and total != out.tell()):
+                    raise Failure('interrupted')
+            part.replace(video)
+            marker.unlink(missing_ok=True)
+            return
 
 
 def run(action, url, qjs, proxy=''):
@@ -219,7 +283,7 @@ def run(action, url, qjs, proxy=''):
     from yt_dlp_ejs import version as ejs_version
     options = dict(quiet=True, no_warnings=True, noprogress=True, cachedir=False, proxy=proxy,
                    noplaylist=True, playlist_items='1', socket_timeout=16, retries=2, fragment_retries=2,
-                   skip_unavailable_fragments=False, fixup='never', hls_prefer_native=True,
+                   continuedl=True, nopart=False, skip_unavailable_fragments=False, fixup='never', hls_prefer_native=True,
                    js_runtimes={'quickjs': {'path': qjs}}, remote_components=set(),
                    format='bv[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a]/'
                           'b[ext=mp4][height<=1080]/bv[ext=mp4]+ba[ext=m4a]/b/bv+ba/bv')
@@ -256,7 +320,10 @@ def run(action, url, qjs, proxy=''):
                        status.get('total_bytes_estimate') or 0, index, len(tracks))
             ydl.add_progress_hook(hook)
             for index, track in enumerate(tracks):
-                ok, _ = ydl.dl(('video', 'audio')[index], track)
+                filename = ('video', 'audio')[index]
+                if Path(filename).is_file():
+                    continue
+                ok, _ = ydl.dl(filename, track)
                 if not ok:
                     raise Failure('interrupted')
         with open('video', 'rb') as source:
@@ -287,6 +354,9 @@ def main():
             reason = 'kernel'
         elif 'no space' in message:
             reason = 'storage'
+        elif proxy and ('407 proxy' in message or 'proxy authentication required' in message or
+                        'tunnel connection failed: 407' in message):
+            reason = 'proxy_auth'
         elif proxy and any(token in message for token in ('proxy', 'tunnel connection', 'refused', 'unreachable')):
             reason = 'proxy'
         elif any(t in message for t in ('login', 'sign in', 'cookies', '403', '429', 'private video', 'forbidden')):

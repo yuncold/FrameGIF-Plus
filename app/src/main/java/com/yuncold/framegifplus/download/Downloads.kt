@@ -22,7 +22,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.util.UUID
 
-internal enum class Phase { PARSING, PREVIEW, WAITING, RUNNING, AVAILABLE, IMPORTING, SAVED, ERROR, CANCELLED }
+internal enum class Phase { PARSING, PREVIEW, WAITING, RUNNING, PAUSED, AVAILABLE, IMPORTING, SAVED, ERROR, CANCELLED }
 
 internal data class Download(
     val id: String,
@@ -37,6 +37,14 @@ internal data class Download(
     val bytes: Long = 0,
 ) {
     val active get() = phase in setOf(Phase.PARSING, Phase.WAITING, Phase.RUNNING, Phase.IMPORTING)
+
+    fun queued(edit: Boolean, save: Boolean): Download? = when (phase) {
+        Phase.PREVIEW -> copy(phase = Phase.WAITING, note = "等待下载", edit = edit, save = !edit || save)
+        Phase.PAUSED -> copy(phase = Phase.WAITING, note = "等待继续下载", progress = null, bytes = 0)
+        else -> null
+    }
+
+    fun interrupted(reason: String) = copy(phase = Phase.PAUSED, note = "已暂停 · $reason")
 }
 
 /** Serialize changes on Main. Only transfers need a foreground service. URLs never enter notifications or history. */
@@ -74,6 +82,7 @@ internal class Downloads private constructor(private val app: Application) {
     private val waiting = ArrayDeque<Entry>()
     private var completed = 0
     private var failures = 0
+    private var paused = 0
 
     private inner class Entry(val url: String) {
         var row = Download(UUID.randomUUID().toString(), Links.summary(url))
@@ -98,20 +107,22 @@ internal class Downloads private constructor(private val app: Application) {
 
     fun start(id: String, edit: Boolean, save: Boolean) {
         val item = entries[id] ?: return
-        if (item.row.phase != Phase.PREVIEW) return
-        item.show(item.row.copy(phase = Phase.WAITING, note = "等待下载", edit = edit, save = !edit || save))
+        item.show(item.row.queued(edit, save) ?: return)
         waiting.addLast(item)
         if (owner != null) pump() else try {
             checkNotNull(app.startForegroundService(Intent(app, DownloadService::class.java)))
         } catch (_: RuntimeException) {
-            stop("系统限制后台下载，请回到应用重试")
+            pauseBatch("系统限制后台下载，请回到应用后继续")
         }
     }
 
     fun cancel(id: String) {
         val entry = entries[id] ?: return
         if (waiting.remove(entry)) fail(entry, null)
-        else if (entry.row.phase == Phase.PARSING || entry.row.phase == Phase.RUNNING) entry.job?.cancel()
+        else if (entry.row.phase == Phase.PARSING || entry.row.phase == Phase.RUNNING) {
+            entry.stopped = null
+            entry.job?.cancel()
+        }
     }
 
     fun remove(id: String) {
@@ -119,7 +130,7 @@ internal class Downloads private constructor(private val app: Application) {
         if (entry.row.active) return
         entries.remove(id)
         mutable.value = mutable.value.filterNot { it.id == id }
-        if (entry.row.phase == Phase.PREVIEW || entry.row.phase == Phase.AVAILABLE) {
+        if (entry.row.phase in setOf(Phase.PREVIEW, Phase.AVAILABLE, Phase.PAUSED)) {
             scope.launch(Dispatchers.IO) { entry.dir.deleteRecursively() }
         }
     }
@@ -131,7 +142,7 @@ internal class Downloads private constructor(private val app: Application) {
 
     fun retry(id: String) {
         val entry = entries[id] ?: return
-        if (entry.row.phase != Phase.ERROR && entry.row.phase != Phase.CANCELLED) return
+        if (entry.row.phase !in setOf(Phase.ERROR, Phase.CANCELLED, Phase.PAUSED)) return
         remove(id)
         preview(entry.url)
     }
@@ -142,14 +153,28 @@ internal class Downloads private constructor(private val app: Application) {
         pump()
     }
 
-    fun detached(service: DownloadService) {
-        if (owner == service || owner == null) stop("后台下载已中断，请重试")
+    fun detached(service: DownloadService, timeout: Boolean = false) {
+        if (owner == service || owner == null) {
+            pauseBatch(if (timeout) "系统后台下载时长已用完" else "后台下载已中断")
+        }
     }
 
-    private fun stop(reason: String) {
+    private fun pauseBatch(reason: String) {
         owner = null
-        while (waiting.isNotEmpty()) fail(waiting.removeFirst(), reason)
-        current?.apply { stopped = reason; job?.cancel() }
+        completed = 0
+        failures = 0
+        paused = 0
+        if (waiting.isNotEmpty()) {
+            waiting.forEach { it.row = it.row.interrupted(reason) }
+            waiting.clear()
+            mutable.value = entries.values.map { it.row }.asReversed()
+        }
+        current?.apply {
+            if (job?.isActive == true) {
+                stopped = reason
+                job?.cancel()
+            }
+        }
     }
 
     private fun pump() {
@@ -158,17 +183,25 @@ internal class Downloads private constructor(private val app: Application) {
         val item = waiting.removeFirstOrNull()
         if (item == null) {
             owner = null
-            service.finishBatch(startId, completed, failures)
+            service.finishBatch(startId, completed, failures, paused)
             completed = 0
             failures = 0
+            paused = 0
             return
         }
         current = item
+        item.stopped = null
         item.show(item.row.copy(phase = Phase.RUNNING, note = "正在连接"))
         item.job = scope.launch {
             try { runAttempt(item, true) } finally {
-                if (item.row.phase == Phase.ERROR) failures++
-                if (item.row.phase == Phase.SAVED || item.row.phase == Phase.AVAILABLE) completed++
+                if (item.stopped == null) {
+                    when (item.row.phase) {
+                        Phase.ERROR -> failures++
+                        Phase.PAUSED -> paused++
+                        Phase.SAVED, Phase.AVAILABLE -> completed++
+                        else -> Unit
+                    }
+                }
                 current = null
                 pump()
             }
@@ -181,8 +214,13 @@ internal class Downloads private constructor(private val app: Application) {
             if (transfer) download(entry) else previews.withPermit { parse(entry) }
         } catch (problem: Throwable) {
             if (entry.row.phase == Phase.AVAILABLE || entry.row.phase == Phase.SAVED) return
+            val pauseReason = entry.stopped ?: (problem as? LinkFailure)?.takeIf { it.retryTransfer }?.hint
+            if (transfer && pauseReason != null) {
+                entry.show(entry.row.interrupted(pauseReason))
+                return
+            }
             val hint = when (problem) {
-                is CancellationException -> entry.stopped
+                is CancellationException -> null
                 is LinkFailure -> problem.hint
                 is ConversionError -> problem.message
                 is LinkageError -> "当前设备无法加载媒体组件"
@@ -255,6 +293,7 @@ internal class Downloads private constructor(private val app: Application) {
         if (separate || ext == "ts") {
             withContext(Dispatchers.Main) { entry.show(row.copy(note = if (separate) "正在合并音视频" else "正在封装视频")) }
             val dest = File(dir, "remux.mp4")
+            if (dest.exists()) check(dest.delete())
             val args = listOf("-hide_banner", "-v", "error", "-nostdin") + GifCommands.localOptions + listOf("-i", file.path) +
                 (if (separate) GifCommands.localOptions + listOf("-i", File(dir, "audio").path) else emptyList()) +
                 listOf("-map", "0:V:0", "-map", if (separate) "1:a:0" else "0:a:0?", "-c", "copy", "-movflags", "+faststart", dest.path)

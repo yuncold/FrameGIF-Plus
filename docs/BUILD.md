@@ -51,6 +51,8 @@ python3 qa/check_apk.py --abi x86_64 --tag 'v<version>' 'dist/FrameGIF-Plus-<ver
 
 ## GitHub Actions
 
+测试版统一使用 `X.Y.Z-pre.N`，按序递增并发布为 GitHub Pre-release。正式版使用 `X.Y.Z`，待测试确认后单独发布。每次发行都要递增 `versionCode`，并沿用同一份发布签名以支持覆盖安装。
+
 工作流在 [FrameGIF Plus 的 Actions 页面](https://github.com/yuncold/FrameGIF-Plus/actions)运行，仓库中不保存签名密钥。
 
 - [Android CI](../.github/workflows/ci.yml) 在分支推送和 PR 时运行，也支持手动触发。校验 Wrapper 和源码包后运行单元测试、Lint 与 Release 构建，逐个检查两个 ABI。报告和未签名 APK 作为 Actions 构件保留 7 天。

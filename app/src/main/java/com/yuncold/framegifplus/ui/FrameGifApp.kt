@@ -358,7 +358,7 @@ internal fun FrameGifApp(window: Window, destinations: Flow<Page>, shares: Flow<
                                         icon = {
                                             val count = when (tab) {
                                                 Page.Tasks -> state.tasks.count { it.active }
-                                                Page.Downloads -> rows.count { it.active || it.phase == Phase.AVAILABLE }
+                                                Page.Downloads -> rows.count { it.active || it.phase == Phase.AVAILABLE || it.phase == Phase.PAUSED }
                                                 else -> 0
                                             }
                                             TabIcon(tab, tab == page, count)

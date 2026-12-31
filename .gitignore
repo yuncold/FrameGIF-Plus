@@ -19,12 +19,14 @@ __pycache__/
 /.tools/
 /.tmp/
 /dist/
+/图片素材/
 /HANDOFF.md
 /.signing/
 *.pem
 *.key
 *.pass
 *.pfx
+*.dpapi
 *.log
 .env
 .env.*

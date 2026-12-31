@@ -15,6 +15,7 @@ FILES = {
     'app/proguard-rules.pro', 'app/online.gradle', '.github/workflows/ci.yml', '.github/workflows/release.yml',
     'docs/screenshots/home.webp', 'docs/screenshots/trim.webp', 'docs/screenshots/quality.webp',
     'docs/screenshots/playback.webp', 'docs/screenshots/queue.webp', 'docs/screenshots/works.webp',
+    'docs/screenshots/plus-home.webp', 'docs/screenshots/plus-downloads.webp', 'docs/screenshots/plus-queue.webp',
     'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties', 'gradlew', 'gradlew.bat',
     'artwork/framegif.png', 'artwork/framegif.svg', 'artwork/render_icon.py',
     'qa/MediaProbe.kt', 'qa/check_media.py', 'qa/check_apk.py', 'qa/source_zip.py', 'qa/check_online.py',
@@ -102,11 +103,11 @@ def main():
     selected = contents()
     payload = make_zip(selected)
     version_match = re.search(
-        rb"versionName\s+'([0-9]+\.[0-9]+\.[0-9]+(?:-(?:dev\.?|pre\.)[0-9]+)?)'",
+        rb"versionName\s+'([0-9]+\.[0-9]+\.[0-9]+(?:-pre\.[0-9]+)?)'",
         selected['FrameGIF-Plus/app/build.gradle'],
     )
     if not version_match:
-        raise ValueError('Expected a release, pre-release or dev versionName in app/build.gradle')
+        raise ValueError('Expected a release or pre-release versionName in app/build.gradle')
     version = version_match[1].decode('ascii')
     target = ROOT / 'dist' / f'FrameGIF-Plus-{version}-source-{digest(payload)[:12]}.zip'
     if target.resolve() != target:

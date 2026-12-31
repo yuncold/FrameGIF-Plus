@@ -91,11 +91,12 @@ class DownloadService : Service() {
         runCatching { manager.notify(id, notification) }
     }
 
-    internal fun finishBatch(id: Int, done: Int, failed: Int) {
+    internal fun finishBatch(id: Int, done: Int, failed: Int, paused: Int) {
         if (!stopSelfResult(id)) return
         leave()
-        if (done + failed > 0) notifyUser(FINISHED, notification().setAutoCancel(true)
-            .setContentText("完成 $done 个，失败 $failed 个。点按查看下载").build())
+        val summary = if (paused > 0) "已暂停 $paused 个，点按返回应用继续下载" else "完成 $done 个，失败 $failed 个。点按查看下载"
+        if (done + failed + paused > 0) notifyUser(FINISHED, notification().setAutoCancel(true)
+            .setContentText(summary).build())
     }
 
     private fun leave() {
@@ -106,9 +107,14 @@ class DownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        queue.detached(this)
-        leave()
-        stopSelf()
+        try {
+            queue.detached(this, timeout = true)
+            leave()
+        } finally {
+            stopSelf()
+        }
+        notifyUser(FINISHED, notification().setAutoCancel(true)
+            .setContentText("后台下载时长已用完，点按返回应用继续下载").build())
     }
 
     override fun onDestroy() {

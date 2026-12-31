@@ -5,6 +5,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LinksTest {
+    @Test fun activeTransferHasNoSixHourPerFileLimit() {
+        var time = 0L
+        val download = WorkerDeadline(true) { time }
+        val preview = WorkerDeadline(false) { time }
+        repeat(7 * 60) {
+            time += 60_000L
+            assertTrue(download.remainingMs() > 0)
+            download.progress()
+            preview.progress()
+        }
+        assertTrue(preview.remainingMs() <= 0)
+        time += 300_000L
+        assertEquals(0L, download.remainingMs())
+    }
+
+    @Test fun timeoutRetainsJobAndOriginalChoiceUntilUserResumes() {
+        for (edit in listOf(true, false)) for (save in listOf(true, false)) {
+            val waiting = Download("task", "素材", phase = Phase.PREVIEW).queued(edit, save)!!
+            val running = waiting.copy(phase = Phase.RUNNING, progress = 0.4f, bytes = 512)
+            for (row in listOf(waiting, running)) {
+                assertNull(row.queued(edit, save))
+                val paused = row.interrupted("系统后台下载时长已用完")
+                assertFalse(paused.active)
+                assertEquals(Phase.PAUSED, paused.phase)
+                assertEquals(row.bytes, paused.bytes)
+                val resumed = paused.queued(!edit, !save)!!
+                assertEquals(Phase.WAITING, resumed.phase)
+                assertEquals(row.id, resumed.id)
+                assertEquals(edit, resumed.edit)
+                assertEquals(!edit || save, resumed.save)
+                assertNull(resumed.progress)
+            }
+        }
+    }
+
     @Test fun proxyRequiresExplicitOptIn() {
         assertEquals("", DownloadProxy().endpoint())
         assertEquals("", DownloadProxy(false, "bad").endpoint())
@@ -15,8 +50,10 @@ class LinksTest {
     }
 
     @Test fun malformedProxyCannotFallBackToDirect() {
+        val withLogin = java.net.URI("http", "demo:example", "proxy.invalid", 8080, null, null, null)
         listOf("", "http://", "proxy.lan", "host:0", "proxy.lan:65536", "localhost:-1", "localhost:999999999999",
             "socks5://localhost:1080", "https://host:443", "http://user@proxy:8080", "host:8080/other",
+            withLogin.toString(), withLogin.rawAuthority, "http://@proxy:8080",
             "host:8080?foo", "host:8080#foo", "host:8080\nmore", "host%00:3128").forEach {
             assertNull(DownloadProxy.parse(it))
             assertTrue(runCatching { DownloadProxy(true, it).endpoint() }.isFailure)

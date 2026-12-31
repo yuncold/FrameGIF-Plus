@@ -169,7 +169,8 @@ private fun DownloadCard(
             }
             if (row.note.isNotEmpty()) {
                 val progress = row.progress?.let { " · " + (it * 100).toInt() + "%" } ?: ""
-                val bytes = if (row.bytes > 0 && row.phase == Phase.RUNNING) " · %.1f MB".format(row.bytes / 1048576.0) else ""
+                val bytes = if (row.bytes > 0 && (row.phase == Phase.RUNNING || row.phase == Phase.PAUSED))
+                    " · %.1f MB".format(row.bytes / 1048576.0) else ""
                 Text(row.note + progress + bytes, color = if (row.phase == Phase.ERROR) colors.error else colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium)
             }
@@ -190,6 +191,14 @@ private fun DownloadCard(
                 Phase.AVAILABLE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(remove) { Text("放弃编辑") }
                     Button(edit, enabled = canEdit) { Icon(Icons.Default.Edit, null); Spacer(Modifier.width(6.dp)); Text("打开编辑器") }
+                }
+                Phase.PAUSED -> {
+                    Text("支持续传时会从断点继续，否则从头下载。重新解析或应用被系统关闭后，断点会丢失。",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(retry) { Text("重新解析") }
+                        Button({ start(row.edit, row.save) }) { Text("继续下载") }
+                    }
                 }
                 Phase.ERROR, Phase.CANCELLED -> FilledTonalButton(retry) { Text("重新解析") }
                 Phase.SAVED -> Unit
@@ -244,7 +253,8 @@ private fun ProxySettings(proxy: DownloadProxy, save: (DownloadProxy) -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("使用下载代理", style = MaterialTheme.typography.titleMedium)
-            Text(if (proxy.enabled) "解析、封面和下载通过 HTTP 代理连接" else "关闭时不使用应用内代理",
+            Text("仅支持免认证 HTTP 代理，不支持用户名和密码。", style = MaterialTheme.typography.bodyMedium)
+            Text(if (proxy.enabled) "解析、封面和下载通过代理连接" else "关闭时不使用应用内代理",
                 style = MaterialTheme.typography.bodyMedium)
         }
         Switch(proxy.enabled, null)
@@ -258,14 +268,17 @@ private fun ProxySettings(proxy: DownloadProxy, save: (DownloadProxy) -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (editing) {
-        var input by rememberSaveable { mutableStateOf(proxy.address) }
+        var input by remember { mutableStateOf(proxy.address) }
         val valid = DownloadProxy.parse(input) != null
         AlertDialog(onDismissRequest = { editing = false }, title = { Text("HTTP 代理") },
             text = {
                 OutlinedTextField(input, { input = it.take(300) }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("主机与端口") }, singleLine = true, isError = !valid,
-                    supportingText = { Text(if (valid) "请使用可信的 HTTP 或混合端口，无需账号密码。"
-                        else "请输入主机和端口，例如 127.0.0.1:7890") })
+                    supportingText = { Text(when {
+                        '@' in input -> "不支持带账号或密码的代理，请使用免认证端口。"
+                        valid -> "请使用可信的免认证 HTTP 端口或混合端口。"
+                        else -> "请输入主机和端口，例如 127.0.0.1:7890"
+                    }) })
             },
             dismissButton = { TextButton({ editing = false }) { Text("取消") } },
             confirmButton = { Button({ save(proxy.copy(address = input)); editing = false }, enabled = valid) { Text("保存") } },

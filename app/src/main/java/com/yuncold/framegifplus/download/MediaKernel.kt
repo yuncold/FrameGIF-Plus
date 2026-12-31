@@ -2,30 +2,38 @@
 package com.yuncold.framegifplus.download
 
 import android.content.Context
+import android.os.SystemClock
 import android.system.Os
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
 import java.util.zip.ZipFile
 import javax.net.ssl.HttpsURLConnection
+
+internal class WorkerDeadline(private val download: Boolean, private val now: () -> Long = SystemClock::elapsedRealtime) {
+    @Volatile private var lastActivity = now()
+    fun progress() {
+        if (download) lastActivity = now()
+    }
+    fun remainingMs() = (if (download) 300_000L else 100_000L) - (now() - lastActivity)
+}
 
 internal data class KernelStatus(
     val current: String,
@@ -207,7 +215,7 @@ internal class MediaKernel(private val app: Context, private val scope: Coroutin
         return process(version, action, url, dir, progress)
     }
 
-    private suspend fun process(version: String, action: String, url: String, dir: File, progress: (JSONObject) -> Unit): JSONObject = coroutineScope {
+    private suspend fun process(version: String, action: String, url: String, dir: File, progress: (JSONObject) -> Unit): JSONObject = supervisorScope {
         val endpoint = if (action == "check") "" else proxy.value.endpoint()
         val usr = File(runtime, "usr")
         val builder = ProcessBuilder(File(bin, "libpython.so").path, "-B", "-s", bridge.path,
@@ -224,17 +232,22 @@ internal class MediaKernel(private val app: Context, private val scope: Coroutin
         val child = builder.start()
         try {
             child.outputStream.bufferedWriter().use { it.write(url + "\n" + endpoint + "\n") }
+            val deadline = WorkerDeadline(action == "download")
             val reader = async(Dispatchers.IO) {
                 var result: JSONObject? = null
                 child.inputStream.bufferedReader().useLines { lines ->
                     for (line in lines) {
                         val data = runCatching { JSONObject(line) }.getOrNull() ?: continue
-                        if (data.optString("event") == "progress") progress(data) else result = data
+                        if (data.optString("event") == "progress") {
+                            deadline.progress()
+                            progress(data)
+                        } else result = data
                     }
                 }
                 val code = child.waitFor()
                 val response = result ?: throw LinkFailure("解析内核启动失败，请在设置中恢复内置版本")
-                if (code != 0 || response.optString("event") == "error") throw LinkFailure(when (response.optString("reason")) {
+                val reason = response.optString("reason")
+                if (code != 0 || response.optString("event") == "error") throw LinkFailure(when (reason) {
                     "link" -> "仅支持公开的 HTTPS 链接"
                     "format" -> "未找到可用的视频或 GIF，可能暂不支持该站点"
                     "live" -> "暂不支持直播或尚未发布的视频"
@@ -243,17 +256,20 @@ internal class MediaKernel(private val app: Context, private val scope: Coroutin
                     "restricted" -> "站点限制访问或要求登录，请换用公开链接"
                     "kernel" -> "解析内核不兼容，请恢复内置版本"
                     "proxy" -> "代理连接失败，请检查代理服务、地址和端口"
+                    "proxy_auth" -> "该代理要求认证，请在设置中改用免认证 HTTP 代理"
                     "network" -> if (endpoint.isEmpty()) "网络或站点暂不可用，请检查链接或尝试更新内核"
                         else "代理或站点暂不可用，请检查代理设置或链接"
                     else -> "网络或站点暂不可用，请检查链接或尝试更新内核"
-                })
+                }, retryTransfer = reason in setOf("interrupted", "network", "proxy", "proxy_auth"))
                 response
             }
-            try {
-                withTimeout(if (action == "download") 6 * 3600000L else 100000L) { reader.await() }
-            } catch (_: TimeoutCancellationException) {
-                throw LinkFailure(if (endpoint.isEmpty()) "请求超时，请检查网络后重试" else "请求超时，请检查代理设置或链接")
+            var remaining = deadline.remainingMs()
+            while (remaining > 0) {
+                withTimeoutOrNull(remaining) { reader.await() }?.let { return@supervisorScope it }
+                remaining = deadline.remainingMs()
             }
+            throw LinkFailure(if (endpoint.isEmpty()) "请求超时，请检查网络后重试" else "请求超时，请检查代理设置或链接",
+                retryTransfer = action == "download")
         } finally {
             if (child.isAlive) child.destroyForcibly()
             withContext(NonCancellable) { child.waitFor() }

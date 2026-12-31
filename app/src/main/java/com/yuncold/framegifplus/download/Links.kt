@@ -31,7 +31,7 @@ internal object Links {
         .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
 }
 
-internal class LinkFailure(val hint: String) : Exception(hint)
+internal class LinkFailure(val hint: String, val retryTransfer: Boolean = false) : Exception(hint)
 
 internal data class DownloadProxy(val enabled: Boolean = false, val address: String = DEFAULT) {
     fun endpoint(): String = if (!enabled) "" else parse(address) ?: throw LinkFailure("请在设置中检查下载代理地址")
