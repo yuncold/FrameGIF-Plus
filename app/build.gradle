@@ -1,0 +1,79 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    namespace 'com.yuncold.framegifplus'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.yuncold.framegifplus'
+        minSdk 29
+        targetSdk 36
+        versionCode 3
+        versionName '1.0.0-pre.1'
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'x86_64'
+            universalApk false
+        }
+    }
+
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets.main.assets.srcDir rootProject.file('docs/ffmpeg')
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/online/assets')
+    sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('generated/online/jni')
+    packaging {
+        dex { useLegacyPackaging = true }
+        jniLibs {
+            // Deliver compressed libraries. Android extracts the selected ABI on install.
+            useLegacyPackaging = true
+            keepDebugSymbols += ['**/*.so'] // Already stripped and aligned by the upstream build.
+        }
+        resources.merges += ['META-INF/LICENSE*', 'META-INF/NOTICE*']
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+apply from: 'online.gradle'
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.17.0'
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.4'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4'
+    implementation 'androidx.compose.ui:ui:1.9.5'
+    implementation 'androidx.compose.foundation:foundation:1.9.5'
+    implementation 'androidx.compose.animation:animation:1.9.5'
+    implementation 'androidx.compose.material:material-icons-core:1.7.8'
+    implementation 'androidx.compose.material3:material3:1.5.0-alpha08'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-min:8.1.9'
+    testImplementation 'junit:junit:4.13.2'
+}

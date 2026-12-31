@@ -1,0 +1,52 @@
+// Only the Android interpreters. No second FFmpeg or legacy copy of yt-dlp.
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+final def runtime = [
+    'runtime.aar': ['https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar',
+                    '579b5fb480892b1abc2b218c2089699d52759cc8d7ba256bf876453f0365faef'],
+    'yt-dlp': ['https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp',
+               '64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf'],
+]
+def offline = gradle.startParameter.offline
+def cache = rootProject.file('.cache')
+def generated = layout.buildDirectory.dir('generated/online')
+def abis = ['arm64-v8a', 'x86_64']
+def prepare = tasks.register('prepareOnlineMedia') {
+    inputs.property('artifacts', runtime)
+    inputs.file('online.gradle')
+    outputs.dir(generated)
+    doLast {
+        cache.mkdirs()
+        runtime.each { name, spec ->
+            def target = new File(cache, name)
+            def digest = { file -> MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString() }
+            if (!target.exists() && !offline) {
+                def tmp = File.createTempFile(name, '.part', cache)
+                try {
+                    def conn = new URI(spec[0]).toURL().openConnection()
+                    conn.connectTimeout = 20000
+                    conn.readTimeout = 90000
+                    conn.inputStream.withCloseable { stream -> tmp.withOutputStream { it << stream } }
+                    if (digest(tmp) != spec[1]) throw new GradleException('Invalid download: ' + name)
+                    java.nio.file.Files.move(tmp.toPath(), target.toPath())
+                } finally { tmp.delete() }
+            }
+            if (!target.exists() || digest(target) != spec[1]) throw new GradleException('Missing or invalid: ' + name)
+        }
+        def root = generated.get().asFile
+        new File(root, 'assets').mkdirs()
+        new File(root, 'assets/yt-dlp.zip').bytes = new File(cache, 'yt-dlp').bytes
+        new ZipFile(new File(cache, 'runtime.aar')).withCloseable { aar ->
+            abis.each { abi ->
+                def dir = new File(root, 'jni/' + abi)
+                dir.mkdirs()
+                ['libpython.so', 'libpython.zip.so', 'libqjs.so'].each { lib ->
+                    def entry = aar.getEntry('jni/' + abi + '/' + lib)
+                    aar.getInputStream(entry).withCloseable { stream -> new File(dir, lib).withOutputStream { it << stream } }
+                }
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn(prepare) }
