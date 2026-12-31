@@ -11,7 +11,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER_SHA = '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f'
 FILES = {
-    '.gitignore', 'LICENSE', 'README.md', 'build.gradle', 'settings.gradle', 'app/build.gradle', 'gradle.properties',
+    '.gitignore', 'LICENSE', 'README.md', 'CHANGELOG.md', 'build.gradle', 'settings.gradle', 'app/build.gradle', 'gradle.properties',
     'app/proguard-rules.pro', 'app/online.gradle', '.github/workflows/ci.yml', '.github/workflows/release.yml',
     'docs/screenshots/home.webp', 'docs/screenshots/trim.webp', 'docs/screenshots/quality.webp',
     'docs/screenshots/playback.webp', 'docs/screenshots/queue.webp', 'docs/screenshots/works.webp',

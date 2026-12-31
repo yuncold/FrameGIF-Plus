@@ -107,15 +107,3 @@ Copyright © 2026 yuncold
 FrameGIF Plus 沿用原版的 [GNU General Public License v3.0 only](LICENSE)（`GPL-3.0-only`）。应用内可在「设置 → 开源许可 → FrameGIF Plus 项目」查看许可全文。
 
 本项目使用 Kotlin、Jetpack Compose、Material 3 和 [FFmpegKit Min](https://repo.maven.apache.org/maven2/dev/ffmpegkit-maintained/ffmpeg-kit-min/8.1.9/)。下载运行库、内核和相关许可见[下载组件声明](docs/ffmpeg/ONLINE.txt)。第三方组件保留各自的许可，详见[组件声明与重新链接说明](docs/ffmpeg/NOTICE.txt)、[LGPL v3](docs/ffmpeg/LGPL-3.0.txt) 和 [BSD 三条款](docs/ffmpeg/BSD-3-Clause.txt)。
-
-## 更新说明
-
-记录时区为 UTC+08:00。
-
-FrameGIF-Plus-1.0.0-2026/12/30 16:55:43-从 FrameGIF v1.0.4 独立复制工程，更新应用名、包名、相册路径和校验脚本，配置本地构建环境，完成双架构初始构建与离线验证。
-
-FrameGIF-Plus-1.0.0-2026/12/30 17:31:37-接入 yt-dlp 2026.12.12、新图标、剪贴板确认与分享、独立下载页、原文件保存、音视频合并、下载后编辑和手动内核更新及回退，完成双架构本地测试签名和主机验证。
-
-FrameGIF-Plus-1.0.0-dev1-2026/12/30 19:37:02-保留原件下载记录并尝试迁移旧版文件，加入应用内详情、视频和 GIF 预览、再次编辑、默认关闭的 HTTP 代理、开发版版本号和折带 F 图标。
-
-FrameGIF-Plus-1.0.0-pre.1-2026/12/31 11:53:44-在队列和作品中展示帧数、帧率、最大色数等参数，兼容旧作品，更新项目入口与预发布流程。
