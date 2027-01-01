@@ -48,7 +48,7 @@
 | 中断后继续下载 | 在「下载」点「继续下载」。如果站点支持续传，应用会尝试接着下载。应用进程结束或链接过期后需要重新解析。 |
 | 直接做成 GIF | 点「下载并编辑」进入编辑器。需要留底时勾选「同时保存原文件」。下载和 GIF 转换分开排队，支持后台进度、取消与重试。 |
 | 对比不同导出效果 | 在「队列」和「作品」查看分辨率、总帧数、帧率和最大色数。设置目标体积后，可对照成品实际采用的参数。 |
-| 配置下载代理 | 在「设置 → 链接与下载」选择 HTTP、HTTPS、SOCKS4 / 4a 或 SOCKS5 / 5h。默认关闭，可按需填写认证信息。[查看配置方法](docs/USAGE.md#下载代理) |
+| 配置下载代理 | 在「设置 → 链接与下载」选择 HTTP、HTTPS、SOCKS4 / 4a 或 SOCKS5 / 5h。默认关闭，可选认证。点「测试连接」可在保存前查看延迟。[查看配置方法](docs/USAGE.md#下载代理) |
 | 管理解析内核 | 可手动检查、更新或恢复内置的 yt-dlp 内核。 |
 
 只需离线编辑时，也可以选用体积更小的 [FrameGIF 普通版](https://github.com/yuncold/FrameGIF/releases)。
@@ -117,4 +117,4 @@ FrameGIF Plus 沿用原版的 [GNU General Public License v3.0 only](LICENSE)（
 
 链接解析与下载使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 和 [yt-dlp-ejs](https://github.com/yt-dlp/ejs)，两者的项目代码采用 [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE)。内置发行文件还包含 astring（MIT）和 meriyah（ISC）。各组件的版本、版权和许可全文见[下载组件声明](docs/ffmpeg/ONLINE.txt)，也可在应用内打开「设置 → 开源许可 → 下载组件与许可」查看。
 
-本项目还使用 Kotlin、Jetpack Compose、Material 3 和 [FFmpegKit Min](https://repo.maven.apache.org/maven2/dev/ffmpegkit-maintained/ffmpeg-kit-min/8.1.9/)。第三方组件保留各自的许可，详见[组件声明与重新链接说明](docs/ffmpeg/NOTICE.txt)、[LGPL v3](docs/ffmpeg/LGPL-3.0.txt) 和 [BSD 三条款](docs/ffmpeg/BSD-3-Clause.txt)。
+本项目还使用 Kotlin、Jetpack Compose、Material 3、[FFmpegKit Min 8.1.9](https://repo.maven.apache.org/maven2/dev/ffmpegkit-maintained/ffmpeg-kit-min/8.1.9/) 的 Java 与 JNI 接口，以及[为 Plus 编译的 FFmpeg 8.1.4](tools/ffmpeg/build.sh)。第三方组件保留各自的许可，详见[组件声明与重新链接说明](docs/ffmpeg/NOTICE.txt)、[LGPL v3](docs/ffmpeg/LGPL-3.0.txt) 和 [BSD 三条款](docs/ffmpeg/BSD-3-Clause.txt)。

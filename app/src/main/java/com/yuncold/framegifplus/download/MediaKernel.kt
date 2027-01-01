@@ -217,11 +217,24 @@ internal class MediaKernel(private val app: Context, private val scope: Coroutin
 
     suspend fun invoke(action: String, url: String, dir: File, progress: (JSONObject) -> Unit = {}): JSONObject {
         val version = lock.withLock { prepare(); status.value.current }
-        return process(version, action, url, dir, progress)
+        return process(version, action, url, dir, progress = progress)
     }
 
-    private suspend fun process(version: String, action: String, url: String, dir: File, progress: (JSONObject) -> Unit): JSONObject = supervisorScope {
-        val endpoint = if (action == "check") "" else proxy.value.endpoint()
+    suspend fun testProxy(draft: DownloadProxy, login: ProxyLogin?): Long = withContext(Dispatchers.IO) {
+        val endpoint = draft.testEndpoint(login)
+        val version = lock.withLock { prepare(); status.value.current }
+        val result = withTimeoutOrNull(15_000L) {
+            process(version, "probe", "https://www.gstatic.com/generate_204", home, endpoint) {}
+        } ?: throw LinkFailure("连接超时，请检查代理或测试站点是否可达")
+        result.optLong("latencyMs").takeIf { result.optString("event") == "probe" && it > 0L }
+            ?: throw LinkFailure("测试站点返回异常")
+    }
+
+    private suspend fun process(
+        version: String, action: String, url: String, dir: File,
+        endpoint: String = if (action == "check") "" else proxy.value.endpoint(),
+        progress: (JSONObject) -> Unit,
+    ): JSONObject = supervisorScope {
         val usr = File(runtime, "usr")
         val builder = ProcessBuilder(File(bin, "libpython.so").path, "-B", "-s", bridge.path,
             zip(version).path, File(bin, "libqjs.so").path, action).directory(dir)
@@ -263,6 +276,9 @@ internal class MediaKernel(private val app: Context, private val scope: Coroutin
                     "proxy" -> "代理连接失败，请检查代理服务、地址和端口"
                     "proxy_auth" -> "代理拒绝连接，请检查用户名、密码和代理协议"
                     "proxy_tls" -> "HTTPS 代理证书验证失败，请检查主机名和证书"
+                    "probe_response" -> "测试站点响应异常，可能需要网络登录"
+                    "probe_timeout" -> "连接超时，请检查代理或测试站点是否可达"
+                    "probe_tls" -> "测试站点证书验证失败，请检查代理或设备时间"
                     "network" -> if (endpoint.isEmpty()) "网络或站点暂不可用，请检查链接或尝试更新内核"
                         else "代理或站点暂不可用，请检查代理设置或链接"
                     else -> "网络或站点暂不可用，请检查链接或尝试更新内核"

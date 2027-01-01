@@ -71,8 +71,25 @@ python3 qa/source_zip.py
 ```
 
 - 媒体测试用 Python 3.10+、JDK 17、Kotlin 2.x 命令行编译器，以及支持 `libx264`、`libvpx-vp9`、FFV1、MPEG-4、MJPEG、GIF、PNG 和 lavfi 的 FFmpeg 7 或 8。可通过 `JAVA`、`KOTLINC`、`FFMPEG` 分别指定可执行文件路径。只读当前工程生产代码，在 `.cache/qa/media-*/` 生成独立的合成素材、实测动图和 `results.json`。主机测试不连接手机。
-- 图标脚本校验 SVG 与 Android 前景路径并重新生成 PNG。源码 ZIP 入口采用允许清单，核验 Gradle Wrapper、压缩包 CRC 和解压字节一致性。`--check` 在内存检查，去掉该选项会在 `dist/` 生成带内容摘要的 `FrameGIF-Plus-<版本>-source-*.zip`，根目录为 `FrameGIF-Plus/`。发行私钥、口令、本地 SDK、构建缓存、控制脚本、测试媒体、日志、APK 均不纳入源码 ZIP。
+- 图标脚本校验 SVG 与 Android 前景路径并重新生成 PNG。源码 ZIP 入口采用允许清单，核验 Gradle Wrapper、预编译 AAR、合成测试样本、压缩包 CRC 和解压字节一致性。`--check` 在内存检查，去掉该选项会在 `dist/` 生成带内容摘要的 `FrameGIF-Plus-<版本>-source-*.zip`，根目录为 `FrameGIF-Plus/`。发行私钥、口令、本地 SDK、构建缓存、原始截图、日志、APK 均不纳入源码 ZIP。
 
 ## 替换 FFmpeg
 
-项目使用 `dev.ffmpegkit-maintained:ffmpeg-kit-min:8.1.9`。替换时，按[授权说明](ffmpeg/NOTICE.txt)准备兼容的构件，在 `app/build.gradle` 中更换依赖并保留授权声明，重新构建、签名与验证。仅删除依赖链中的共享库会使加载失败。
+日常构建使用[项目内 AAR](../app/libs/framegif-plus-ffmpegkit-8.1.9.aar)。它包含 FFmpegKit Min 8.1.9 原有的 Java、JNI 和架构检测接口，以及为 Plus 编译的七个 FFmpeg 8.1.4 动态库。原 Maven 依赖间接提供的 smart-exception-java 0.2.1 改为显式引入。
+
+[构建脚本](../tools/ffmpeg/build.sh)沿用普通版的本地协议、输入容器、视频解码、旋转和 GIF 调色板滤镜。只启用 GIF 与 PNG 编码器。Plus 额外保留 MP4 封装、常用音轨解析和 AAC 位流处理，分轨合并和 TS 转 MP4 直接复制原始流。两个 ABI 均启用 LTO、链接器回收和 16 KiB 对齐。libavutil 中的文件回调注册接口供 FFmpegKit 初始化使用。
+
+1. 手动运行 [FFmpeg libraries](../.github/workflows/ffmpeg.yml)，按 ABI 将产物解压到 `build/native/jni/<abi>/`，核对各自的 SHA256SUMS。也可以准备 Linux x86_64、NDK r27c、C 编译器、GNU Make、NASM 和 Python 3，使用以下命令自行编译。输出目录需为新目录。
+
+```sh
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+curl -fLO https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz
+for abi in $(python3 -c "import runpy; print(*runpy.run_path('tools/ffmpeg/package_aar.py')['ABIS'])"); do
+  bash tools/ffmpeg/build.sh ffmpeg-8.1.4.tar.xz build/native "$abi"
+done
+```
+
+2. 从 [Maven Central](https://repo.maven.apache.org/maven2/dev/ffmpegkit-maintained/ffmpeg-kit-min/8.1.9/) 下载原版 AAR。运行 `python3 tools/ffmpeg/package_aar.py ffmpeg-kit-min-8.1.9.aar build/native/jni build/rebuilt.aar`。脚本校验上游文件摘要，完整步骤见[打包脚本](../tools/ffmpeg/package_aar.py)。
+3. 在 `app/build.gradle` 中将文件依赖改为新 AAR，保留[组件许可](ffmpeg/NOTICE.txt)，重新构建并使用自己的证书签名。也可以换回上游 Maven 构件。发布自编译版本时需要同步维护源码包的二进制摘要和 APK 动态库检查清单。
+
+[Android 原生测试](../.github/workflows/native-smoke.yml)在 Android 15 x86_64 模拟器上运行独立测试包，覆盖分轨合并、TS 封装、音视频轨道检查、GIF 导出与再编辑、代理认证和 Android Keystore。五个测试样本均由合成素材生成，仅包含在测试包中。测试代理监听本机回环地址，使用临时随机密码并返回 HTTP 407，不联系真实代理或测试站点。

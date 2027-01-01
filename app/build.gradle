@@ -10,10 +10,12 @@ android {
 
     defaultConfig {
         applicationId 'com.yuncold.framegifplus'
+        testInstrumentationRunner 'com.yuncold.framegifplus.qa.NativeSmoke'
         minSdk 29
         targetSdk 36
-        versionCode 6
-        versionName '1.0.0-pre.3'
+        versionCode 7
+        versionName '1.0.0-pre.4'
+        resourceConfigurations += ['zh']
     }
 
     splits {
@@ -74,6 +76,8 @@ dependencies {
     implementation 'androidx.compose.material:material-icons-core:1.7.8'
     implementation 'androidx.compose.material3:material3:1.5.0-alpha08'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
-    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-min:8.1.9'
+    implementation files('libs/framegif-plus-ffmpegkit-8.1.9.aar')
+    // Same transitive dependency as the Maven build. File AARs have no POM.
+    implementation 'com.arthenica:smart-exception-java:0.2.1'
     testImplementation 'junit:junit:4.13.2'
 }

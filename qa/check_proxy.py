@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +43,16 @@ def fetch():
 class Origin(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append((self.path, self.headers))
+        if self.path == '/generate_204':
+            time.sleep(.045)
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path == '/login':
+            self.send_response(200)
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
         if self.path == '/start':
             self.send_response(302)
             self.send_header('Location', '/clip.gif')
@@ -171,17 +182,21 @@ def test():
             serving(socketserver.ThreadingTCPServer(('127.0.0.1', 0), Proxy)) as proxy:
         proxy.tls, proxy.origin = tls, origin.server_address
 
-        def request(action, address, trusted=True):
+        def request(action, address, trusted=True, path='/start'):
             env = {k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}
             if trusted:
                 env['SSL_CERT_FILE'] = cert
             args = [__file__, 'fetch'] if action == 'fetch' else [WORKER, KERNEL, 'unused', action]
             result = subprocess.run([sys.executable, '-IBS', *args], capture_output=True, env=env, timeout=40,
-                                    input=f'https://{host}/start\n{address}\n'.encode())
+                                    input=f'https://{host}{path}\n{address}\n'.encode())
             assert password[:24] not in result.stdout + result.stderr
             if result.returncode:
                 assert not result.stderr, result.stderr[-500:]
                 return json.loads(result.stdout)['reason']
+            if action == 'probe':
+                data = json.loads(result.stdout)
+                assert data['event'] == 'probe' and 40 <= data['latencyMs'] <= 15000
+                assert set(data) == {'event', 'latencyMs'}
             return 'ok'
 
         for scheme in ('http', 'https', 'socks4', 'socks4a', 'socks5', 'socks5h'):
@@ -190,16 +205,22 @@ def test():
             target = f'127.0.0.1:{proxy.server_address[1]}'
             proxy.settings = scheme, b'', b''
             bare = f'{scheme}://{target}'
+            assert request('probe', bare, path='/generate_204') == 'ok'
+            assert request('probe', '', path='/generate_204') == 'proxy'
             assert request('fetch', bare) == 'ok', scheme
             proxy.settings = scheme, user, password
             info = urllib.parse.quote(user, safe='')
             if not scheme.startswith('socks4'):
                 info += ':' + urllib.parse.quote(password, safe='')
             address = f'{scheme}://{info}@{target}'
+            assert request('probe', address, path='/generate_204') == 'ok'
+            assert request('probe', address) == 'probe_response'
+            assert request('probe', address, path='/login') == 'probe_response'
+            assert not any(Path(name).exists() for name in ('video', 'plan.json', 'cover'))
             for action in ('fetch', 'preview', 'download'):
                 result = request(action, address)
                 assert result == 'ok', (scheme, action, result)
-            assert len(origin.requests) == 12, (scheme, len(origin.requests))
+            assert len(origin.requests) == 16, (scheme, len(origin.requests))
             for _, headers in origin.requests:
                 assert not headers.get('Proxy-Authorization') and not headers.get('Ytdl-socks-proxy')
                 assert password[:24] not in bytes(headers)
@@ -208,13 +229,16 @@ def test():
             for name in ('cover', 'video', 'plan.json'):
                 Path(name).unlink()
             if not scheme.startswith('socks4'):
+                assert request('probe', address.replace(password[:24].decode(), 'wrong'),
+                               path='/generate_204') == 'proxy_auth'
                 assert request('preview', bare) == 'proxy_auth'
                 denied = request('preview', address.replace(password[:24].decode(), 'wrong'))
                 assert denied == 'proxy_auth', (scheme, denied)
             if scheme == 'https':
+                assert request('probe', address, trusted=False, path='/generate_204') == 'proxy_tls'
                 assert request('preview', address, trusted=False) == 'proxy_tls'
-            assert len(origin.requests) == 12
-            print('PASS', scheme, 'anonymous, authenticated, TLS redirect, yt-dlp, cover, preview and full download',
+            assert len(origin.requests) == 16
+            print('PASS', scheme, 'probe latency, anonymous, authenticated, TLS redirect, yt-dlp, cover and download',
                   flush=True)
 
 

@@ -42,10 +42,14 @@ import com.yuncold.framegifplus.download.Download
 import com.yuncold.framegifplus.download.DownloadProxy
 import com.yuncold.framegifplus.download.Downloads
 import com.yuncold.framegifplus.download.Links
+import com.yuncold.framegifplus.download.LinkFailure
+import com.yuncold.framegifplus.download.MediaKernel
 import com.yuncold.framegifplus.download.Phase
 import com.yuncold.framegifplus.download.ProxyLogin
 import com.yuncold.framegifplus.download.Releases
 import com.yuncold.framegifplus.download.SavedDownload
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal val DownloadIcon = ImageVector.Builder("Download", 24.dp, 24.dp, 24f, 24f).apply {
@@ -239,7 +243,7 @@ internal fun DownloadSettings(autoLinks: Boolean, setAutoLinks: (Boolean) -> Uni
                 Switch(autoLinks, null)
             }
             HorizontalDivider()
-            ProxySettings(proxy, kernel::configureProxy)
+            ProxySettings(proxy, kernel)
             HorizontalDivider()
             Text("yt-dlp · " + state.current + if (state.current == Releases.BUNDLED) "（内置）" else "",
                 style = MaterialTheme.typography.titleMedium)
@@ -257,7 +261,7 @@ internal fun DownloadSettings(autoLinks: Boolean, setAutoLinks: (Boolean) -> Uni
 }
 
 @Composable
-private fun ProxySettings(proxy: DownloadProxy, save: suspend (DownloadProxy, ProxyLogin?) -> Boolean) {
+private fun ProxySettings(proxy: DownloadProxy, kernel: MediaKernel) {
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -268,7 +272,7 @@ private fun ProxySettings(proxy: DownloadProxy, save: suspend (DownloadProxy, Pr
         failed = false
         scope.launch {
             try {
-                failed = !save(next, credentials)
+                failed = !kernel.configureProxy(next, credentials)
                 if (!failed) editing = false
             } finally { busy = false }
         }
@@ -291,13 +295,64 @@ private fun ProxySettings(proxy: DownloadProxy, save: suspend (DownloadProxy, Pr
     if (proxy.enabled) Text("仅对新请求生效。代理不可用时不会自动直连。", style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (failed && !editing) Text("保存失败，原设置未更改", color = MaterialTheme.colorScheme.error)
-    if (editing) ProxyDialog(proxy, busy, failed, { editing = false; failed = false }, ::submit)
+    if (editing) ProxyDialog(proxy, kernel, busy, failed, { editing = false; failed = false }, ::submit)
+    else if (proxy.enabled) key(proxy) { ProxyCheck(kernel, proxy, null, !busy) }
+}
+
+@Composable
+private fun ProxyCheck(kernel: MediaKernel, draft: DownloadProxy?, login: ProxyLogin?, enabled: Boolean) {
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    var task by remember { mutableStateOf<Job?>(null) }
+    var latency by remember { mutableStateOf<Long?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val running = task != null
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = {
+            if (running) {
+                task?.cancel()
+            } else if (draft != null) {
+                focus.clearFocus()
+                latency = null
+                failure = null
+                task = scope.launch {
+                    try {
+                        latency = kernel.testProxy(draft, login)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = (e as? LinkFailure)?.hint ?: "测试失败，请检查代理和网络"
+                    } finally {
+                        task = null
+                    }
+                }
+            }
+        }, enabled = enabled && draft != null) {
+            if (running) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(if (running) "取消测试" else "测试连接")
+        }
+        Text(when {
+            running -> "正在连接…"
+            failure != null -> failure.orEmpty()
+            latency != null -> "连接成功 · $latency ms"
+            else -> "通过代理访问 www.gstatic.com"
+        }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            color = when {
+                failure != null -> MaterialTheme.colorScheme.error
+                latency != null -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            })
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProxyDialog(
-    proxy: DownloadProxy, busy: Boolean, failed: Boolean, dismiss: () -> Unit,
+    proxy: DownloadProxy, kernel: MediaKernel, busy: Boolean, failed: Boolean, dismiss: () -> Unit,
     save: (DownloadProxy, ProxyLogin?) -> Unit,
 ) {
     var scheme by remember { mutableStateOf(proxy.address.substringBefore(':').ifBlank { "http" }) }
@@ -312,6 +367,9 @@ private fun ProxyDialog(
     val socks4 = scheme.startsWith("socks4")
     val login = if (auth && !keep) ProxyLogin(username, password) else null
     val error = login?.error(scheme)
+    val draft = server?.takeIf { error == null }?.let {
+        proxy.copy(address = it, encryptedLogin = if (keep) proxy.encryptedLogin else null)
+    }
     val close = { if (!busy) dismiss() }
     AlertDialog(
         onDismissRequest = close, title = { Text("下载代理") },
@@ -378,14 +436,18 @@ private fun ProxyDialog(
                     auth -> "凭据在本机加密保存，仅用于当前代理。"
                     else -> "可粘贴完整代理地址。免认证端口无需填写账号。"
                 }, style = MaterialTheme.typography.bodySmall)
+                // Editing any field cancels the old probe and discards its result.
+                key(scheme, input, auth, replace, username, password) {
+                    ProxyCheck(kernel, draft, login, !busy)
+                }
                 if (failed) Text("无法安全保存，请检查设置后重试", color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = { TextButton(close, enabled = !busy) { Text("取消") } },
         confirmButton = {
             Button({
-                if (server != null) save(proxy.copy(address = server, encryptedLogin = if (keep) proxy.encryptedLogin else null), login)
-            }, enabled = server != null && error == null && !busy) { Text(if (busy) "保存中…" else "保存") }
+                if (draft != null) save(draft, login)
+            }, enabled = draft != null && !busy) { Text(if (busy) "保存中…" else "保存") }
         },
     )
 }

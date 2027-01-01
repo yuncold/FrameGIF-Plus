@@ -218,7 +218,12 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_url(url, timeout=16, proxy='', **headers):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Failure('probe_response')
+
+
+def open_url(url, timeout=16, proxy='', *, follow=True, **headers):
     checked(url)
     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
                                              '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', **headers})
@@ -233,7 +238,23 @@ def open_url(url, timeout=16, proxy='', **headers):
         handlers = [urllib.request.ProxyHandler({}), SocksHandler()]
     else:
         handlers = [urllib.request.ProxyHandler({'https': proxy} if proxy else {})]
-    return urllib.request.build_opener(*handlers, SecureRedirect).open(req, timeout=timeout)
+    return urllib.request.build_opener(*handlers, SecureRedirect if follow else NoRedirect).open(req, timeout=timeout)
+
+
+def probe(url, proxy):
+    if not proxy:
+        raise Failure('proxy')
+    # Exclude interpreter and yt-dlp import time, but count DNS, authentication, TLS and headers.
+    if proxy.startswith('socks'):
+        from yt_dlp.networking._urllib import make_socks_conn_class  # noqa: F401
+    started = time.monotonic_ns()
+    public_only(proxy)
+    with proxy_transport(proxy) as transport:
+        with open_url(url, timeout=8, proxy=transport, follow=False, **{'Cache-Control': 'no-cache'}) as response:
+            if response.status != 204:
+                raise Failure('probe_response')
+            elapsed = time.monotonic_ns() - started
+    send(event='probe', latencyMs=max(1, round(elapsed / 1_000_000)))
 
 
 def media_type(data):
@@ -491,10 +512,13 @@ def main():
         if name.lower().endswith('_proxy'):
             del os.environ[name]
     try:
-        public_only(proxy)
         with open(os.devnull, 'w') as null, contextlib.redirect_stdout(null), contextlib.redirect_stderr(null):
-            with proxy_transport(proxy) as transport:
-                run(action, url, qjs, transport)
+            if action == 'probe':
+                probe(url, proxy)
+            else:
+                public_only(proxy)
+                with proxy_transport(proxy) as transport:
+                    run(action, url, qjs, transport)
     except Exception as exc:
         message = str(exc).lower()
         reason = 'network'
@@ -506,6 +530,12 @@ def main():
             reason = 'storage'
         elif proxy and auth_refused(message, proxy):
             reason = 'proxy_auth'
+        elif action == 'probe' and 'timed out' in message:
+            reason = 'probe_timeout'
+        elif action == 'probe' and 'certificate verify failed' in message:
+            reason = 'probe_tls'
+        elif action == 'probe' and isinstance(exc, urllib.error.HTTPError):
+            reason = 'probe_response'
         elif proxy and any(token in message for token in ('proxy', 'socks', 'tunnel connection', 'refused', 'unreachable')):
             reason = 'proxy'
         elif any(t in message for t in ('login', 'sign in', 'cookies', '403', '429', 'private video', 'forbidden')):

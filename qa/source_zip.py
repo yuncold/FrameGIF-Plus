@@ -10,7 +10,16 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER_SHA = '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f'
+BINARY_SHA = {
+    'app/libs/framegif-plus-ffmpegkit-8.1.9.aar': '8d3bf81407b7ebc001335f912efc540003995e1734f4f0143fd121d43625869f',
+    'app/src/androidTest/assets/camera.mp4': 'b45bfa2b3938d61945a6d59f8ff6f2cffb843517419f1a692735a34d890f467a',
+    'app/src/androidTest/assets/rotated.mp4': 'db62ba4b510078ad6db8a5a486931eeb65e695e38baf4313e2215e4ccfbcf436',
+    'app/src/androidTest/assets/screen.webm': '58538f40d0df9bc7e99cea01c74d6ef4e508a2a1ca7ec982f876ffc7d646cc75',
+    'app/src/androidTest/assets/transparent.gif': 'c04b4c70fec0a367edbff4b9a5133a4d1b4e4a25ce45b11bde550e48b98ebb06',
+    'app/src/androidTest/assets/stream.ts': '65165befb47304a05b3150d592125a9e081404a0aea1a5489c71d7a7e4a5388b',
+}
 FILES = {
+    *BINARY_SHA, '.github/workflows/native-smoke.yml',
     '.github/workflows/ffmpeg.yml', 'tools/ffmpeg/build.sh', 'tools/ffmpeg/package_aar.py',
     '.gitignore', 'LICENSE', 'README.md', 'CHANGELOG.md', 'build.gradle', 'settings.gradle', 'app/build.gradle', 'gradle.properties',
     'app/proguard-rules.pro', 'app/online.gradle', '.github/workflows/ci.yml', '.github/workflows/release.yml',
@@ -25,6 +34,7 @@ FILES = {
     'docs/ffmpeg/GPL-3.0.txt', 'docs/ffmpeg/LGPL-3.0.txt',
 }
 SOURCES = {
+    'app/src/androidTest/java/com/yuncold/framegifplus/qa/NativeSmoke.kt',
     'app/src/main/assets/links.py', 'app/src/main/java/com/yuncold/framegifplus/download/MediaKernel.kt',
     'app/src/main/java/com/yuncold/framegifplus/download/Downloads.kt',
     'app/src/main/java/com/yuncold/framegifplus/download/DownloadHistory.kt',
@@ -53,7 +63,9 @@ def contents():
             raise ValueError('Link in source tree: ' + str(relative))
         if path.is_dir():
             continue
-        if (relative.parts[2] not in ('main', 'test') or any(p.startswith('.') for p in relative.parts)
+        if relative.as_posix() in BINARY_SHA:
+            continue
+        if (relative.parts[2] not in ('main', 'test', 'androidTest') or any(p.startswith('.') for p in relative.parts)
                 or (path.suffix not in ('.xml', '.kt', '.java', '.png', '.webp') and
                     relative.as_posix() != 'app/src/main/assets/links.py')):
             raise ValueError('Review additional source: ' + str(relative))
@@ -68,7 +80,10 @@ def contents():
         data = path.read_bytes()
         if relative.endswith('.jar') and digest(data) != WRAPPER_SHA:
             raise ValueError('Gradle Wrapper SHA-256 does not match pinned 8.13')
-        if path.suffix not in ('.jar', '.png', '.webp'):
+        if relative in BINARY_SHA:
+            if digest(data) != BINARY_SHA[relative]:
+                raise ValueError('Unexpected binary checksum: ' + relative)
+        elif path.suffix not in ('.jar', '.png', '.webp'):
             text = data.decode('utf-8')
             if re.search(r'-{5}BEGIN\s+[^\r\n]*PRIVATE KEY-{5}|(?:storePassword|keyPassword|apiKey)\s*[=:]\s*\S', text, re.I):
                 raise ValueError('Review possible secret in ' + relative)

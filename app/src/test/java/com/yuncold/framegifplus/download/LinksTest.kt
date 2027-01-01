@@ -96,6 +96,18 @@ class LinksTest {
         }
     }
 
+    @Test fun testUsesUnsavedCredentialsEvenWhenDisabledAndNeverMutatesSettings() {
+        val disabled = DownloadProxy(false, "socks5h://proxy.example:1080", "old-ciphertext")
+        val login = ProxyLogin("demo", "p+#")
+        val result = disabled.testEndpoint(login)
+        assertEquals("socks5h://" + login.encoded("socks5h") + "@proxy.example:1080", result)
+        assertEquals("", disabled.endpoint())
+        assertEquals("old-ciphertext", disabled.encryptedLogin)
+        assertEquals("http://127.0.0.1:7890", DownloadProxy().testEndpoint(null))
+        assertTrue(runCatching { DownloadProxy(false, "bad").testEndpoint(null) }.exceptionOrNull() is LinkFailure)
+        assertTrue(runCatching { disabled.testEndpoint(ProxyLogin("demo", "")) }.exceptionOrNull() is LinkFailure)
+    }
+
     @Test fun rejectsUnsupportedOrIncompleteAuthentication() {
         assertNotNull(ProxyLogin("user", "pass").error("socks4a"))
         assertNotNull(ProxyLogin("u:ser", "pass").error("https"))

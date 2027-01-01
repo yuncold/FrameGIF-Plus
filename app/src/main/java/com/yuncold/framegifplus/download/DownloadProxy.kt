@@ -12,6 +12,15 @@ internal data class DownloadProxy(
 ) {
     override fun toString() = "DownloadProxy(enabled=$enabled, authenticated=${encryptedLogin != null})"
 
+    // A manual test always uses the selected server, even before the switch is turned on.
+    fun testEndpoint(login: ProxyLogin?): String {
+        if (login == null) return copy(enabled = true).endpoint()
+        val server = parse(address) ?: throw LinkFailure("请检查代理地址")
+        val scheme = server.substringBefore(':')
+        login.error(scheme)?.let { throw LinkFailure(it) }
+        return server.replaceFirst("://", "://${login.encoded(scheme)}@")
+    }
+
     fun endpoint(unlock: (String, String) -> String = ProxySecrets::decrypt): String {
         if (!enabled) return ""
         val server = parse(address) ?: throw LinkFailure("请在设置中检查下载代理地址")
