@@ -1,5 +1,15 @@
 # FrameGIF Plus 验证记录
 
+## 1.0.0-pre.4 代理测试与 FFmpeg 精简
+
+2027 年 1 月 1 日 · `com.yuncold.framegifplus` · 版本代码 7
+
+- 74 项 JVM 单测和 23 项合成媒体导出回归通过。Release Lint 有 0 个错误和 12 条警告。下载回归覆盖 32 MiB 数据中断与续传、分轨合并和 GIF 导出。
+- 本机六种代理测试分别使用免认证与带认证配置。模拟服务延时响应以验证计时。HTTP 200 登录页、重定向、错误密码和不受信任的代理证书均未被报告为连接成功。未配置代理时测试不会回退到直连。
+- [两种 ABI 的 FFmpeg 构建](https://github.com/yuncold/FrameGIF-Plus/actions/runs/53100798147)均只启用 GIF 和 PNG 两个编码器，保留 MP4、MOV、GIF 和 image2 封装及 205 个解码器。APK 校验覆盖原生依赖闭包、FFmpeg 符号、16 KiB 对齐、权限和 JNI 入口。
+- [Android 15 x86_64 模拟器测试](https://github.com/yuncold/FrameGIF-Plus/actions/runs/53101625071)通过。实际执行 FFmpegKit 分轨合并、TS 转 MP4，使用 MediaExtractor 确认两种输出均包含 H.264 和 AAC，再分别导出 GIF。还验证了旋转、透明 GIF、两遍调色板、HEVC 和 VP9，以及通过 Android Keystore 解密代理凭据后由下载进程连接回环代理并识别 HTTP 407。
+- 尚未在 ARM64 真机或用户的代理网络上验证。测试延迟对应指定 HTTPS 站点的单次请求，不能据此推断其他站点的可用性或吞吐量。
+
 ## 1.0.0-pre.3 代理与编辑器预览
 
 2027 年 1 月 1 日 · `com.yuncold.framegifplus` · 版本代码 6
