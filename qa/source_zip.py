@@ -19,7 +19,7 @@ FILES = {
     'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties', 'gradlew', 'gradlew.bat',
     'artwork/framegif.png', 'artwork/framegif.svg', 'artwork/render_icon.py',
     'qa/MediaProbe.kt', 'qa/check_media.py', 'qa/check_apk.py', 'qa/source_zip.py', 'qa/check_online.py',
-    'docs/ffmpeg/ONLINE.txt',
+    'docs/ffmpeg/ONLINE.txt', 'qa/check_proxy.py',
     'docs/BUILD.md', 'docs/ACCEPTANCE.md', 'docs/USAGE.md', 'docs/ffmpeg/NOTICE.txt', 'docs/ffmpeg/BSD-3-Clause.txt',
     'docs/ffmpeg/GPL-3.0.txt', 'docs/ffmpeg/LGPL-3.0.txt',
 }
@@ -27,6 +27,8 @@ SOURCES = {
     'app/src/main/assets/links.py', 'app/src/main/java/com/yuncold/framegifplus/download/MediaKernel.kt',
     'app/src/main/java/com/yuncold/framegifplus/download/Downloads.kt',
     'app/src/main/java/com/yuncold/framegifplus/download/DownloadHistory.kt',
+    'app/src/main/java/com/yuncold/framegifplus/download/DownloadProxy.kt',
+    'app/src/main/java/com/yuncold/framegifplus/download/ProxySecrets.kt',
     'app/src/main/java/com/yuncold/framegifplus/download/DownloadService.kt',
     'app/src/main/java/com/yuncold/framegifplus/ui/DownloadsScreen.kt',
     'app/src/test/java/com/yuncold/framegifplus/download/LinksTest.kt',
@@ -75,7 +77,7 @@ def contents():
             for link in re.findall(r'(?:\]\(|(?:src|href)=")([^")]+)', data.decode('utf-8')):
                 if link.startswith(('https://', '#')):
                     continue
-                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link.split('#', 1)[0]))
                 if target not in selected:
                     raise ValueError(f'Broken relative Markdown link in {name}: {link}')
     return selected

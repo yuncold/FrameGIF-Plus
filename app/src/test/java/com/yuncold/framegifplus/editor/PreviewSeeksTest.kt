@@ -11,6 +11,26 @@ import org.junit.Test
 class PreviewSeeksTest {
     private val seeks = PreviewSeeks(0)
 
+    @Test fun whileDraggingPlayheadNeverFollowsRoundedOrStaleDecoderPositions() {
+        for (duration in listOf(30L, 8_383L, 3_602_000L)) {
+            for (step in 0..1000) {
+                val finger = step / 1000f
+                assertEquals(finger, previewFraction(finger, duration - 1, duration))
+                assertEquals(finger, previewFraction(finger, previewTarget(finger, duration), duration))
+            }
+            assertEquals(duration - 1, previewTarget(1f, duration))
+            assertEquals(1f, previewFraction(Float.NaN, duration - 1, duration))
+            assertEquals(.5f, previewFraction(Float.NaN, duration / 2, duration), .001f)
+        }
+    }
+
+    @Test fun previewDragSkipsOutdatedFramesAndNeverSnapsToDistantKeyframes() {
+        assertEquals(Target(5_000L, false), seeks.request(previewTarget(.5f, 10_000L), false))
+        for (i in 51..95) assertNull(seeks.request(previewTarget(i / 100f, 10_000L), false))
+        assertEquals(Target(9_500L, false), seeks.complete())
+        assertNull(seeks.complete())
+    }
+
     @Test fun endOfHevcClipTargetsLastDecodableFrame() {
         assertEquals(8_366L, lastPreviewFrame(8_383, 8_383, 60.0))
         assertEquals(7_966L, lastPreviewFrame(8_383, 8_000, 30.0))

@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Single-use Android worker. Private working directory, JSON over pipes, no shell or URL in argv."""
+import base64
 import contextlib
 import hashlib
+import http.client
+import io
 import ipaddress
 import json
 import os
 import re
 import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -29,7 +33,7 @@ def numeric_ip(address):
 
 
 # Clash/Mihomo can resolve public hostnames to these fake IPs through a system VPN/TUN,
-# even with the app's HTTP proxy off. Allow them only at connect time, never as literal
+# even with the app's proxy off. Allow them only at connect time, never as literal
 # media URLs. An explicit proxy still restricts every connection to its own endpoints.
 FAKE_IP_RANGE = ipaddress.ip_network('198.18.0.0/15')
 
@@ -45,9 +49,17 @@ def proxy_addresses(proxy):
         return set()
     try:
         parts = urllib.parse.urlsplit(proxy)
-        if (parts.scheme != 'http' or not parts.hostname or not parts.port or parts.username is not None
-                or parts.path or parts.query or parts.fragment):
+        if (parts.scheme not in ('http', 'https', 'socks4', 'socks4a', 'socks5', 'socks5h')
+                or not parts.hostname or not parts.port or parts.path or parts.query or parts.fragment
+                or '%' in parts.hostname or proxy.count('@') > 1 or re.search(r'[\s\\?#]|%(?![\da-fA-F]{2})', proxy)):
             raise Failure('proxy')
+        if parts.username is not None:
+            user = urllib.parse.unquote(parts.username, errors='strict')
+            password = urllib.parse.unquote(parts.password or '', errors='strict')
+            if (not user.strip() or (parts.scheme.startswith('http') and ':' in user)
+                    or (parts.password is not None if parts.scheme.startswith('socks4') else not password)
+                    or any(len(s.encode()) > 255 or re.search(r'[\x00-\x1f\x7f]', s) for s in (user, password))):
+                raise Failure('proxy_auth')
         addresses = socket.getaddrinfo(parts.hostname, parts.port, type=socket.SOCK_STREAM)
         if not addresses:
             raise Failure('proxy')
@@ -87,6 +99,119 @@ def checked(url):
     return p
 
 
+class TunnelStream(io.RawIOBase):
+    """TLS to the origin over the already verified TLS connection to an HTTPS proxy."""
+
+    def __init__(self, outer, context, host):
+        self.outer = outer
+        self.incoming, self.outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.inner = context.wrap_bio(self.incoming, self.outgoing, server_hostname=host)
+        self.exchange(self.inner.do_handshake)
+
+    def exchange(self, operation, *args):
+        while True:
+            try:
+                return operation(*args)
+            except ssl.SSLWantReadError:
+                pass
+            finally:
+                if self.outgoing.pending:
+                    self.outer.sendall(self.outgoing.read())
+            block = self.outer.recv(65536)
+            if block:
+                self.incoming.write(block)
+            else:
+                self.incoming.write_eof()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        try:
+            return self.exchange(self.inner.read, len(buffer), buffer)
+        except ssl.SSLEOFError:
+            # As with SSLSocket, some origins close TCP without sending close_notify.
+            return 0
+
+    def close(self):
+        if not self.closed:
+            self.outer.close()
+            super().close()
+
+
+class TunnelSocket:
+    """urllib closes the socket after parsing headers. Its response reader owns the body."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.reading = False
+
+    def makefile(self, mode):
+        if mode != 'rb':
+            raise OSError('unsupported proxy stream')
+        self.reading = True
+        return io.BufferedReader(self.stream)
+
+    def sendall(self, data):
+        view = memoryview(data)
+        while view:
+            count = self.stream.exchange(self.stream.inner.write, view[:65536])
+            view = view[count:]
+
+    def close(self):
+        if not self.reading:
+            self.stream.close()
+
+
+@contextlib.contextmanager
+def proxy_transport(proxy):
+    # The bundled yt-dlp uses urllib, whose HTTPS proxy option otherwise sends a
+    # plaintext CONNECT. Install a TLS-first connector only in this single-use worker.
+    parts = urllib.parse.urlsplit(proxy)
+    if parts.scheme != 'https':
+        yield proxy
+        return
+    context = ssl.create_default_context()
+    headers = {}
+    if parts.username is not None:
+        pair = urllib.parse.unquote(parts.username) + ':' + urllib.parse.unquote(parts.password)
+        headers['Proxy-Authorization'] = 'Basic ' + base64.b64encode(pair.encode()).decode('ascii')
+
+    def connect(conn):
+        if conn._tunnel_host:
+            raise Failure('proxy')
+        tunnel = http.client.HTTPConnection(parts.hostname, parts.port, timeout=conn.timeout)
+        tunnel.set_tunnel(conn.host, conn.port, headers=headers.copy())
+        raw = socket.create_connection((parts.hostname, parts.port), conn.timeout)
+        try:
+            outer = context.wrap_socket(raw, server_hostname=parts.hostname)
+        except ssl.SSLCertVerificationError as exc:
+            raise Failure('proxy_tls') from exc
+        except OSError as exc:
+            raise Failure('proxy') from exc
+        finally:
+            raw.close()
+        try:
+            tunnel.sock = outer
+            tunnel._tunnel()
+            if isinstance(conn, http.client.HTTPSConnection):
+                conn.sock = TunnelSocket(TunnelStream(outer, conn._context, conn.host))
+            else:
+                conn.sock = outer
+        except BaseException:
+            outer.close()
+            raise
+
+    plain, secure = http.client.HTTPConnection, http.client.HTTPSConnection
+    original = plain.connect, secure.connect
+    try:
+        plain.connect = secure.connect = connect
+        # No second proxy layer or credential-bearing request headers on the origin.
+        yield ''
+    finally:
+        plain.connect, secure.connect = original
+
+
 class SecureRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         checked(newurl)
@@ -97,8 +222,18 @@ def open_url(url, timeout=16, proxy='', **headers):
     checked(url)
     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
                                              '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', **headers})
-    handler = urllib.request.ProxyHandler({'https': proxy} if proxy else {})
-    return urllib.request.build_opener(handler, SecureRedirect).open(req, timeout=timeout)
+    if proxy.startswith('socks'):
+        from yt_dlp.networking._urllib import make_socks_conn_class
+        connection = make_socks_conn_class(http.client.HTTPSConnection, proxy)
+
+        class SocksHandler(urllib.request.HTTPSHandler):
+            def https_open(self, request):
+                return self.do_open(connection, request)
+
+        handlers = [urllib.request.ProxyHandler({}), SocksHandler()]
+    else:
+        handlers = [urllib.request.ProxyHandler({'https': proxy} if proxy else {})]
+    return urllib.request.build_opener(*handlers, SecureRedirect).open(req, timeout=timeout)
 
 
 def media_type(data):
@@ -277,6 +412,15 @@ def transfer_direct(url, meta, proxy=''):
             return
 
 
+def auth_refused(message, proxy):
+    # yt-dlp's SOCKS5 transport uses the generic failure code for rejected credentials.
+    if proxy.startswith('socks5') and '@' in proxy and 'general socks server failure' in message:
+        return True
+    return any(token in message for token in ('407 proxy', 'proxy authentication required',
+               'tunnel connection failed: 407', 'authentication methods were rejected',
+               'unknown username or invalid password'))
+
+
 def run(action, url, qjs, proxy=''):
     from yt_dlp import YoutubeDL
     from yt_dlp.version import __version__
@@ -289,7 +433,8 @@ def run(action, url, qjs, proxy=''):
                           'b[ext=mp4][height<=1080]/bv[ext=mp4]+ba[ext=m4a]/b/bv+ba/bv')
     with YoutubeDL(options) as ydl:
         if action == 'check':
-            if not callable(ydl.dl) or not ejs_version:
+            from yt_dlp.networking._urllib import make_socks_conn_class
+            if not callable(ydl.dl) or not callable(make_socks_conn_class) or not ejs_version:
                 raise Failure('kernel')
             send(event='version', version=__version__)
             return
@@ -301,8 +446,12 @@ def run(action, url, qjs, proxy=''):
             known = ('youtube.com', 'youtu.be', 'x.com', 'twitter.com', 't.co', 'bilibili.com', 'b23.tv',
                      'douyin.com', 'xiaohongshu.com', 'xhslink.com', 'tiktok.com', 'instagram.com')
             if not any(host == d or host.endswith('.' + d) for d in known):
-                with contextlib.suppress(OSError, ValueError):
+                try:
                     meta = direct(url, proxy)
+                except (OSError, ValueError) as exc:
+                    # Do not re-submit rejected credentials through a second extractor.
+                    if auth_refused(str(exc).lower(), proxy):
+                        raise Failure('proxy_auth') from exc
             if meta:
                 tracks = []
             else:
@@ -344,7 +493,8 @@ def main():
     try:
         public_only(proxy)
         with open(os.devnull, 'w') as null, contextlib.redirect_stdout(null), contextlib.redirect_stderr(null):
-            run(action, url, qjs, proxy)
+            with proxy_transport(proxy) as transport:
+                run(action, url, qjs, transport)
     except Exception as exc:
         message = str(exc).lower()
         reason = 'network'
@@ -354,10 +504,9 @@ def main():
             reason = 'kernel'
         elif 'no space' in message:
             reason = 'storage'
-        elif proxy and ('407 proxy' in message or 'proxy authentication required' in message or
-                        'tunnel connection failed: 407' in message):
+        elif proxy and auth_refused(message, proxy):
             reason = 'proxy_auth'
-        elif proxy and any(token in message for token in ('proxy', 'tunnel connection', 'refused', 'unreachable')):
+        elif proxy and any(token in message for token in ('proxy', 'socks', 'tunnel connection', 'refused', 'unreachable')):
             reason = 'proxy'
         elif any(t in message for t in ('login', 'sign in', 'cookies', '403', '429', 'private video', 'forbidden')):
             reason = 'restricted'

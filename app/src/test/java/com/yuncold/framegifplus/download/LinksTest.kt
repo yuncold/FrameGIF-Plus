@@ -52,12 +52,58 @@ class LinksTest {
     @Test fun malformedProxyCannotFallBackToDirect() {
         val withLogin = java.net.URI("http", "demo:example", "proxy.invalid", 8080, null, null, null)
         listOf("", "http://", "proxy.lan", "host:0", "proxy.lan:65536", "localhost:-1", "localhost:999999999999",
-            "socks5://localhost:1080", "https://host:443", "http://user@proxy:8080", "host:8080/other",
+            "socks6://localhost:1080", "ftp://host:443", "http://user@proxy:8080", "host:8080/other",
             withLogin.toString(), withLogin.rawAuthority, "http://@proxy:8080",
             "host:8080?foo", "host:8080#foo", "host:8080\nmore", "host%00:3128").forEach {
             assertNull(DownloadProxy.parse(it))
             assertTrue(runCatching { DownloadProxy(true, it).endpoint() }.isFailure)
         }
+    }
+
+    @Test fun proxyProtocolsRoundTripWithoutLeakingAuthentication() {
+        for (scheme in listOf("http", "https", "socks4", "socks4a", "socks5", "socks5h")) {
+            val server = "$scheme://[::1]:1080"
+            val idOnly = scheme.startsWith("socks4")
+            val login = ProxyLogin("测试+user", if (idOnly) "" else "p@ss :/%#")
+            val encoded = login.encoded(scheme)
+            val endpoint = server.replace("://", "://$encoded@")
+            val (parsed, decoded) = DownloadProxy.split(endpoint, "http")!!
+            assertEquals(server, parsed)
+            assertEquals(login.username, decoded!!.username)
+            assertEquals(login.password, decoded.password)
+            assertFalse(decoded.toString().contains(login.username))
+            val proxy = DownloadProxy(true, server, "opaque")
+            assertFalse(proxy.toString().contains("opaque"))
+            assertEquals(endpoint, proxy.endpoint { host, data ->
+                assertEquals(server, host)
+                assertEquals("opaque", data)
+                encoded
+            })
+            assertEquals("", proxy.copy(enabled = false).endpoint { _, _ -> error("must not decrypt") })
+            assertTrue(runCatching { proxy.endpoint { _, _ -> error("locked") } }.exceptionOrNull() is LinkFailure)
+        }
+    }
+
+    @Test fun pastedProxySeparatesUserInfoFromDisplayAddress() {
+        val (server, login) = DownloadProxy.split("SOCKS5H://u+1:p%40ss%2F%3A%20@Proxy.LAN:8080/", "http")!!
+        assertEquals("socks5h://proxy.lan:8080", server)
+        assertEquals("u+1", login!!.username)
+        assertEquals("p@ss/: ", login.password)
+        assertEquals("socks5://host:8080", DownloadProxy.split("host:8080", "socks5")!!.first)
+        for (bad in listOf("https://host:80/path", "socks5://u:%zz@host:80", "u:%FF@host:80",
+            "socks4://user@host:0", "http://a@b@host:80", "host:80#x", "host:8080\nmore")) {
+            assertNull(DownloadProxy.split(bad, "https"))
+        }
+    }
+
+    @Test fun rejectsUnsupportedOrIncompleteAuthentication() {
+        assertNotNull(ProxyLogin("user", "pass").error("socks4a"))
+        assertNotNull(ProxyLogin("u:ser", "pass").error("https"))
+        assertNotNull(ProxyLogin("user", "").error("socks5h"))
+        assertNotNull(ProxyLogin("", "pass").error("http"))
+        assertNotNull(ProxyLogin("user", "好".repeat(86)).error("socks5"))
+        assertNotNull(ProxyLogin("user", "a\nb").error("socks5"))
+        assertNull(ProxyLogin("user", "好".repeat(85)).error("socks5"))
     }
 
     @Test fun recognizeOriginalsFromOlderBuild() {

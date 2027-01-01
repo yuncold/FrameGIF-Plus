@@ -30,7 +30,9 @@ Release 输出到 `app/build/outputs/apk/release/app-<abi>-release-unsigned.apk`
 
 app/online.gradle 在构建前校验项目依赖。项目内 .cache/runtime.aar 来自 Maven Central 的 youtubedl-android 0.18.1，只提取 Python 3.12.11、Python 运行库和 QuickJS 2025-04-26。项目内 .cache/yt-dlp 来自 GitHub 的 yt-dlp 2026.12.12 官方通用 ZIP 应用，包含 EJS 0.9.0。两者的 SHA-256 都固定在脚本中。生成文件在 app/build/generated/online/，不额外引入 FFmpeg。首次构建请联网，文件缺失时不要使用 --offline。下载相关许可见 [ONLINE.txt](ffmpeg/ONLINE.txt)。
 
-执行构建后，可用 Python 3.11+ 运行 python -IB qa/check_online.py，设置 FFMPEG 和 FFPROBE 指向对应主机程序。脚本在项目缓存中生成合成素材，模拟网站响应，用真实内核选择并下载分轨，再用主机 FFmpeg 合并验证声音和导出。未连接手机。
+执行构建后，可用 Python 3.11+ 运行 `python -IB qa/check_online.py`，设置 FFMPEG 和 FFPROBE 指向对应主机程序。脚本在项目缓存中生成合成素材，模拟网站响应，用真实内核选择并下载分轨，再用主机 FFmpeg 合并验证声音和导出。
+
+运行 `python -IBS qa/check_proxy.py` 可在本机验证六种代理协议，需要 OpenSSL 3 命令行程序，可用环境变量 `OPENSSL` 指定路径。测试在 `.cache/qa/` 下生成临时证书，使用随机测试密码和回环服务器。测试结束后移除临时文件，无需导入证书或提供真实代理。这些主机测试没有覆盖 Android Keystore 和实机触控。
 
 ## 发布签名
 

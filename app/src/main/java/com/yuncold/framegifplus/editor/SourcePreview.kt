@@ -8,6 +8,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +31,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,6 +44,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -47,7 +55,6 @@ import com.yuncold.framegifplus.engine.CropRect
 import com.yuncold.framegifplus.engine.GifSettings
 import com.yuncold.framegifplus.queue.ImportedVideo
 import com.yuncold.framegifplus.ui.Settle
-import kotlin.math.roundToLong
 
 @Composable
 internal fun SourcePreview(
@@ -115,9 +122,16 @@ internal fun SourcePreview(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PreviewTransport(player: SourcePlayer, duration: Long, gif: Boolean) {
     val pos = player.position
+    val clockWidth = remember(duration) { clock(duration).length }
+    val interactions = remember(player) { MutableInteractionSource() }
+    var finger by remember(player) { mutableFloatStateOf(Float.NaN) }
+    LaunchedEffect(interactions) {
+        interactions.interactions.collect { if (it is DragInteraction.Cancel) finger = Float.NaN }
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -127,13 +141,24 @@ private fun PreviewTransport(player: SourcePlayer, duration: Long, gif: Boolean)
             PlayPauseIcon(player.playing)
         }
         Slider(
-            value = (pos.toDouble() / duration).toFloat().coerceIn(0f, 1f),
-            onValueChange = { player.seek((it * duration.toDouble()).roundToLong(), dragging = true) },
-            onValueChangeFinished = player::finishScrub,
+            value = previewFraction(finger, pos, duration),
+            onValueChange = {
+                finger = it
+                // Keep the latest exact frame queued. A nearby keyframe may be seconds ahead
+                // of the finger and would visibly jump back on the next accurate seek.
+                val target = previewTarget(it, duration)
+                if (target != player.position || player.playing) player.seek(target)
+            },
+            onValueChangeFinished = { finger = Float.NaN },
+            interactionSource = interactions,
+            thumb = {
+                Box(Modifier.size(4.dp, 40.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)))
+            },
             modifier = Modifier.weight(1f),
         )
         Column(horizontalAlignment = Alignment.End) {
-            Text(clock(pos), style = MaterialTheme.typography.labelLarge)
+            Text(clock(pos).padStart(clockWidth), style = MaterialTheme.typography.labelLarge,
+                fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
             Text(
                 if (gif) "GIF ${clock(duration)}" else "原片 ${clock(duration, false)}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

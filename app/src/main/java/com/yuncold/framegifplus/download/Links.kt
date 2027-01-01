@@ -33,24 +33,6 @@ internal object Links {
 
 internal class LinkFailure(val hint: String, val retryTransfer: Boolean = false) : Exception(hint)
 
-internal data class DownloadProxy(val enabled: Boolean = false, val address: String = DEFAULT) {
-    fun endpoint(): String = if (!enabled) "" else parse(address) ?: throw LinkFailure("请在设置中检查下载代理地址")
-
-    companion object {
-        const val DEFAULT = "127.0.0.1:7890"
-
-        fun parse(input: String): String? {
-            val value = input.trim()
-            if (value.length !in 3..300 || '%' in value) return null
-            val uri = runCatching { URI(if ("://" in value) value else "http://$value") }.getOrNull() ?: return null
-            if (!uri.scheme.equals("http", true) || uri.host.isNullOrBlank() || uri.port !in 1..65535 ||
-                uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null || uri.rawPath !in listOf("", "/")
-            ) return null
-            return "http://${uri.host}:${uri.port}"
-        }
-    }
-}
-
 internal object Releases {
     const val BUNDLED = "2026.12.12"
     const val REPO = "https://github.com/yt-dlp/yt-dlp/releases"

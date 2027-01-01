@@ -4,7 +4,6 @@ package com.yuncold.framegifplus.download
 import android.content.Context
 import android.os.SystemClock
 import android.system.Os
-import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,16 +48,22 @@ internal class MediaKernel(private val app: Context, private val scope: Coroutin
     private val runtime = File(home, "python-0.18.1-" + File(bin, "libpython.zip.so").length())
     private val preferences = app.getSharedPreferences("kernel", Context.MODE_PRIVATE)
     private val proxyState = MutableStateFlow(DownloadProxy(preferences.getBoolean("proxyEnabled", false),
-        preferences.getString("proxyAddress", null) ?: DownloadProxy.DEFAULT))
+        preferences.getString("proxyAddress", null)?.let { DownloadProxy.parse(it) ?: "" } ?: DownloadProxy.DEFAULT,
+        preferences.getString("proxyLogin", null)))
     val proxy = proxyState.asStateFlow()
 
-    fun configureProxy(value: DownloadProxy) {
-        val address = DownloadProxy.parse(value.address)?.removePrefix("http://") ?: return
-        preferences.edit {
-            putBoolean("proxyEnabled", value.enabled)
-            putString("proxyAddress", address)
+    suspend fun configureProxy(value: DownloadProxy, login: ProxyLogin?): Boolean = withContext(Dispatchers.IO) {
+        val address = DownloadProxy.parse(value.address) ?: return@withContext false
+        try {
+            val encrypted = if (login != null) ProxySecrets.encrypt(address, login) else value.encryptedLogin
+            if (login == null && encrypted != null && address != proxy.value.address) return@withContext false
+            if (!preferences.edit().putBoolean("proxyEnabled", value.enabled).putString("proxyAddress", address)
+                    .putString("proxyLogin", encrypted).commit()) return@withContext false
+            proxyState.value = DownloadProxy(value.enabled, address, encrypted)
+            true
+        } catch (_: Exception) {
+            false
         }
-        proxyState.value = value.copy(address = address)
     }
 
     private val mutable = MutableStateFlow(KernelStatus(preferences.getString("version", null)
@@ -256,11 +261,12 @@ internal class MediaKernel(private val app: Context, private val scope: Coroutin
                     "restricted" -> "站点限制访问或要求登录，请换用公开链接"
                     "kernel" -> "解析内核不兼容，请恢复内置版本"
                     "proxy" -> "代理连接失败，请检查代理服务、地址和端口"
-                    "proxy_auth" -> "该代理要求认证，请在设置中改用免认证 HTTP 代理"
+                    "proxy_auth" -> "代理拒绝连接，请检查用户名、密码和代理协议"
+                    "proxy_tls" -> "HTTPS 代理证书验证失败，请检查主机名和证书"
                     "network" -> if (endpoint.isEmpty()) "网络或站点暂不可用，请检查链接或尝试更新内核"
                         else "代理或站点暂不可用，请检查代理设置或链接"
                     else -> "网络或站点暂不可用，请检查链接或尝试更新内核"
-                }, retryTransfer = reason in setOf("interrupted", "network", "proxy", "proxy_auth"))
+                }, retryTransfer = reason in setOf("interrupted", "network", "proxy", "proxy_auth", "proxy_tls"))
                 response
             }
             var remaining = deadline.remainingMs()

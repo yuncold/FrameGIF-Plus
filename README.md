@@ -7,13 +7,13 @@
 <p align="center">在 Android 上把视频剪成 GIF。可以从相册选，也可以先保存一条链接里的原片，等有空再剪。</p>
 
 <p align="center">
-  <a href="https://github.com/yuncold/FrameGIF-Plus/releases/tag/v1.0.0-pre.2"><img alt="1.0.0-pre.2 预发布" src="https://img.shields.io/badge/1.0.0--pre.2-预发布-F44986?style=flat-square"></a>
+  <a href="https://github.com/yuncold/FrameGIF-Plus/releases/tag/v1.0.0-pre.3"><img alt="1.0.0-pre.3 预发布" src="https://img.shields.io/badge/1.0.0--pre.3-预发布-F44986?style=flat-square"></a>
   <img alt="Android 10 及以上" src="https://img.shields.io/badge/Android-10%2B-278259?style=flat-square">
   <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-645596?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yuncold/FrameGIF-Plus/releases/download/v1.0.0-pre.2/FrameGIF-Plus-1.0.0-pre.2-arm64-v8a.apk">下载 Android 手机安装包</a></strong> ·
+  <strong><a href="https://github.com/yuncold/FrameGIF-Plus/releases/download/v1.0.0-pre.3/FrameGIF-Plus-1.0.0-pre.3-arm64-v8a.apk">下载 Android 手机安装包</a></strong> ·
   <a href="https://github.com/yuncold/FrameGIF-Plus/releases">所有版本</a> ·
   <a href="docs/USAGE.md">使用指南</a> ·
   <a href="docs/BUILD.md">从源码构建</a> ·
@@ -30,14 +30,14 @@
 
 ## 下载与安装
 
-**当前测试版为 v1.0.0-pre.2。** 适用于 Android 10 及以上的 64 位设备。一般手机选择第一项，只需安装一份 APK。
+**当前测试版为 v1.0.0-pre.3。** 适用于 Android 10 及以上的 64 位设备。一般手机选择第一项，只需安装一份 APK。
 
 | 设备 | 已签名安装包 |
 | --- | --- |
-| 大多数 Android 手机、平板和 ARM 模拟器 | [ARM64 · arm64-v8a](https://github.com/yuncold/FrameGIF-Plus/releases/download/v1.0.0-pre.2/FrameGIF-Plus-1.0.0-pre.2-arm64-v8a.apk) |
-| x86_64 模拟器及兼容设备 | [x86_64](https://github.com/yuncold/FrameGIF-Plus/releases/download/v1.0.0-pre.2/FrameGIF-Plus-1.0.0-pre.2-x86_64.apk) |
+| 大多数 Android 手机、平板和 ARM 模拟器 | [ARM64 · arm64-v8a](https://github.com/yuncold/FrameGIF-Plus/releases/download/v1.0.0-pre.3/FrameGIF-Plus-1.0.0-pre.3-arm64-v8a.apk) |
+| x86_64 模拟器及兼容设备 | [x86_64](https://github.com/yuncold/FrameGIF-Plus/releases/download/v1.0.0-pre.3/FrameGIF-Plus-1.0.0-pre.3-x86_64.apk) |
 
-安装包校验值见 [预发布页](https://github.com/yuncold/FrameGIF-Plus/releases/tag/v1.0.0-pre.2)。Plus 的包名是 `com.yuncold.framegifplus`，可以和 [FrameGIF](https://github.com/yuncold/FrameGIF) 同时安装。早期本地测试包与公开包的签名不同，切换前请先备份需要保留的文件和记录。
+安装包校验值见 [预发布页](https://github.com/yuncold/FrameGIF-Plus/releases/tag/v1.0.0-pre.3)。Plus 的包名是 `com.yuncold.framegifplus`，可以和 [FrameGIF](https://github.com/yuncold/FrameGIF) 同时安装。早期本地测试包与公开包的签名不同，切换前请先备份需要保留的文件和记录。
 
 ## Plus 多了什么
 
@@ -48,7 +48,8 @@
 | 中断后继续下载 | 在「下载」点「继续下载」。如果站点支持续传，应用会尝试接着下载。应用进程结束或链接过期后需要重新解析。 |
 | 直接做成 GIF | 点「下载并编辑」进入编辑器。需要留底时勾选「同时保存原文件」。下载和 GIF 转换分开排队，支持后台进度、取消与重试。 |
 | 对比不同导出效果 | 在「队列」和「作品」查看分辨率、总帧数、帧率和最大色数。设置目标体积后，可对照成品实际采用的参数。 |
-| 调整下载连接 | 在「设置 → 链接与下载」开启代理。默认关闭，仅支持免认证 HTTP 代理，不支持用户名和密码。可单独检查、更新和恢复 yt-dlp 内核。 |
+| 配置下载代理 | 在「设置 → 链接与下载」选择 HTTP、HTTPS、SOCKS4 / 4a 或 SOCKS5 / 5h。默认关闭，可按需填写认证信息。[查看配置方法](docs/USAGE.md#下载代理) |
+| 管理解析内核 | 可手动检查、更新或恢复内置的 yt-dlp 内核。 |
 
 只需离线编辑时，也可以选用体积更小的 [FrameGIF 普通版](https://github.com/yuncold/FrameGIF/releases)。
 
@@ -106,7 +107,7 @@ python3 qa/source_zip.py --check
 
 ## 反馈问题
 
-请在 [Issues](https://github.com/yuncold/FrameGIF-Plus/issues) 提供应用版本、手机型号、Android 版本、复现步骤及错误提示。下载问题请注明站点、链接类型和是否启用代理。请隐去账号、访问参数、Cookie 和私人文件名。
+请在 [Issues](https://github.com/yuncold/FrameGIF-Plus/issues) 提供应用版本、手机型号、Android 版本、复现步骤及错误提示。下载问题请注明站点、链接类型和代理协议。请隐去代理地址、用户名、密码、访问参数、Cookie 和私人文件名。
 
 ## 许可证
 

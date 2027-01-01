@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -27,16 +30,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuncold.framegifplus.download.Download
 import com.yuncold.framegifplus.download.DownloadProxy
 import com.yuncold.framegifplus.download.Downloads
 import com.yuncold.framegifplus.download.Links
 import com.yuncold.framegifplus.download.Phase
+import com.yuncold.framegifplus.download.ProxyLogin
 import com.yuncold.framegifplus.download.Releases
 import com.yuncold.framegifplus.download.SavedDownload
+import kotlinx.coroutines.launch
 
 internal val DownloadIcon = ImageVector.Builder("Download", 24.dp, 24.dp, 24f, 24f).apply {
     path(fill = SolidColor(Color.Black)) {
@@ -247,41 +257,135 @@ internal fun DownloadSettings(autoLinks: Boolean, setAutoLinks: (Boolean) -> Uni
 }
 
 @Composable
-private fun ProxySettings(proxy: DownloadProxy, save: (DownloadProxy) -> Unit) {
-    var editing by rememberSaveable { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().toggleable(proxy.enabled, role = Role.Switch) { save(proxy.copy(enabled = it)) },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun ProxySettings(proxy: DownloadProxy, save: suspend (DownloadProxy, ProxyLogin?) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    fun submit(next: DownloadProxy, credentials: ProxyLogin?) {
+        if (busy) return
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                failed = !save(next, credentials)
+                if (!failed) editing = false
+            } finally { busy = false }
+        }
+    }
+    Row(Modifier.fillMaxWidth().toggleable(proxy.enabled, enabled = !busy, role = Role.Switch) {
+        submit(proxy.copy(enabled = it), null)
+    }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("使用下载代理", style = MaterialTheme.typography.titleMedium)
-            Text("仅支持免认证 HTTP 代理，不支持用户名和密码。", style = MaterialTheme.typography.bodyMedium)
-            Text(if (proxy.enabled) "解析、封面和下载通过代理连接" else "关闭时不使用应用内代理",
+            Text(if (proxy.enabled) "解析、封面和下载通过代理连接" else "默认关闭，支持 HTTP、HTTPS 和 SOCKS",
                 style = MaterialTheme.typography.bodyMedium)
         }
-        Switch(proxy.enabled, null)
+        Switch(proxy.enabled, null, enabled = !busy)
     }
-    if (proxy.enabled) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(proxy.address, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            TextButton({ editing = true }) { Text("修改地址") }
-        }
-        Text("仅对新请求生效。代理不可用时不会自动直连。", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(proxy.address + if (proxy.encryptedLogin != null) " · 已保存认证" else "",
+            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        TextButton({ failed = false; editing = true }, enabled = !busy) { Text("配置代理") }
     }
-    if (editing) {
-        var input by remember { mutableStateOf(proxy.address) }
-        val valid = DownloadProxy.parse(input) != null
-        AlertDialog(onDismissRequest = { editing = false }, title = { Text("HTTP 代理") },
-            text = {
-                OutlinedTextField(input, { input = it.take(300) }, modifier = Modifier.fillMaxWidth(),
-                    label = { Text("主机与端口") }, singleLine = true, isError = !valid,
+    if (proxy.enabled) Text("仅对新请求生效。代理不可用时不会自动直连。", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (failed && !editing) Text("保存失败，原设置未更改", color = MaterialTheme.colorScheme.error)
+    if (editing) ProxyDialog(proxy, busy, failed, { editing = false; failed = false }, ::submit)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProxyDialog(
+    proxy: DownloadProxy, busy: Boolean, failed: Boolean, dismiss: () -> Unit,
+    save: (DownloadProxy, ProxyLogin?) -> Unit,
+) {
+    var scheme by remember { mutableStateOf(proxy.address.substringBefore(':').ifBlank { "http" }) }
+    var input by remember { mutableStateOf(proxy.address.substringAfter("://")) }
+    var auth by remember { mutableStateOf(proxy.encryptedLogin != null) }
+    var replace by remember { mutableStateOf(false) }
+    // Keep secrets out of saved instance state, including when the dialog is rotated.
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val server = DownloadProxy.parse("$scheme://${input.trim()}")
+    val keep = auth && !replace && proxy.encryptedLogin != null && server == proxy.address
+    val socks4 = scheme.startsWith("socks4")
+    val login = if (auth && !keep) ProxyLogin(username, password) else null
+    val error = login?.error(scheme)
+    val close = { if (!busy) dismiss() }
+    AlertDialog(
+        onDismissRequest = close, title = { Text("下载代理") },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DownloadProxy.schemes.forEach { protocol ->
+                        FilterChip(selected = protocol == scheme, onClick = {
+                            if (scheme != protocol) {
+                                scheme = protocol
+                                username = ""
+                                password = ""
+                            }
+                        }, label = { Text(protocol.uppercase()) }, enabled = !busy)
+                    }
+                }
+                OutlinedTextField(input, { text ->
+                    val pasted = DownloadProxy.split(text, scheme)
+                    val address = pasted?.first
+                    val supplied = pasted?.second
+                    if (address != null && ("://" in text || supplied != null)) {
+                        scheme = address.substringBefore(':')
+                        input = address.substringAfter("://")
+                    } else input = text
+                    username = supplied?.username.orEmpty()
+                    password = supplied?.password.orEmpty()
+                    if (supplied != null) { auth = true; replace = true }
+                }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true, isError = server == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                    visualTransformation = if ('@' in input) PasswordVisualTransformation() else VisualTransformation.None,
+                    label = { Text("主机与端口") }, placeholder = { Text("127.0.0.1:7890") },
                     supportingText = { Text(when {
-                        '@' in input -> "不支持带账号或密码的代理，请使用免认证端口。"
-                        valid -> "请使用可信的免认证 HTTP 端口或混合端口。"
-                        else -> "请输入主机和端口，例如 127.0.0.1:7890"
+                        server == null -> "请输入主机:端口，或粘贴完整代理地址"
+                        scheme in setOf("socks5", "socks4") -> "由设备解析目标域名"
+                        scheme == "https" -> "加密连接到代理，并验证代理证书"
+                        else -> "由代理解析目标域名"
                     }) })
-            },
-            dismissButton = { TextButton({ editing = false }) { Text("取消") } },
-            confirmButton = { Button({ save(proxy.copy(address = input)); editing = false }, enabled = valid) { Text("保存") } },
-        )
-    }
+                Row(Modifier.fillMaxWidth().toggleable(auth, enabled = !busy, role = Role.Switch) {
+                    auth = it
+                    if (!it) { username = ""; password = ""; replace = false }
+                }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (socks4) "使用用户 ID" else "用户名和密码", Modifier.weight(1f))
+                    Switch(auth, null, enabled = !busy)
+                }
+                if (keep) {
+                    TextButton({ replace = true }, enabled = !busy) { Text("已保存认证信息 · 重新输入") }
+                } else if (auth) {
+                    val keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+                    OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                        singleLine = true, keyboardOptions = keyboard,
+                        label = { Text(if (socks4) "用户 ID" else "用户名") })
+                    if (!socks4 || password.isNotEmpty()) {
+                        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                            singleLine = true, keyboardOptions = keyboard, visualTransformation = PasswordVisualTransformation(),
+                            label = { Text("密码") })
+                    }
+                    if (error != null) Text(error, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+                Text(when {
+                    !auth && proxy.encryptedLogin != null -> "保存后将清除本机保存的认证信息。"
+                    auth && scheme != "https" -> "凭据在本机加密保存。此协议不加密代理认证，请仅使用可信网络。"
+                    auth -> "凭据在本机加密保存，仅用于当前代理。"
+                    else -> "可粘贴完整代理地址。免认证端口无需填写账号。"
+                }, style = MaterialTheme.typography.bodySmall)
+                if (failed) Text("无法安全保存，请检查设置后重试", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(close, enabled = !busy) { Text("取消") } },
+        confirmButton = {
+            Button({
+                if (server != null) save(proxy.copy(address = server, encryptedLogin = if (keep) proxy.encryptedLogin else null), login)
+            }, enabled = server != null && error == null && !busy) { Text(if (busy) "保存中…" else "保存") }
+        },
+    )
 }

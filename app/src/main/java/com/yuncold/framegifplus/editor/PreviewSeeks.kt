@@ -5,6 +5,15 @@ package com.yuncold.framegifplus.editor
 
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.roundToLong
+
+// While pressed, retain sub-millisecond movement instead of rounding the slider back to a frame.
+internal fun previewFraction(finger: Float, position: Long, duration: Long): Float =
+    (if (finger.isFinite()) finger else if (position >= duration - 1 && position > 0) 1f
+    else (position.toDouble() / duration.coerceAtLeast(1)).toFloat()).coerceIn(0f, 1f)
+
+internal fun previewTarget(fraction: Float, duration: Long): Long =
+    (fraction * duration.toDouble()).roundToLong().coerceIn(0L, (duration - 1).coerceAtLeast(0L))
 
 /** Clamp only the decoder request. Preserve the user's exact trim timestamps and slider. */
 internal fun lastPreviewFrame(durationMs: Long, playerMs: Long, fps: Double): Long {
